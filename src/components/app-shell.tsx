@@ -32,9 +32,17 @@ const NAV = [
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = useRouterState({ select: (r) => r.location.pathname });
+  const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [dark, setDark] = useState(false);
+  const session = getSession();
+  const initials = (session?.name ?? "JD").split(" ").map((s) => s[0]).slice(0, 2).join("").toUpperCase();
+
+  function handleSignOut() {
+    signOut();
+    navigate({ to: "/login" });
+  }
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
