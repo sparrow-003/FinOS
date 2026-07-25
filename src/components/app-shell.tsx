@@ -213,15 +213,15 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Bell className="size-4" />
               <span className="absolute top-2 right-2 size-1.5 rounded-full bg-accent animate-pulse-ring" />
             </button>
-            <div className="ml-1 flex items-center gap-2 pl-2 sm:pl-3 border-l border-border">
+            <button onClick={handleSignOut} className="ml-1 flex items-center gap-2 pl-2 sm:pl-3 border-l border-border group" aria-label="Sign out">
               <div className="size-8 rounded-full gradient-primary grid place-items-center text-primary-foreground text-xs font-bold shrink-0">
-                JD
+                {initials}
               </div>
-              <div className="hidden xl:block text-xs leading-tight">
-                <p className="font-semibold">Jamie Doe</p>
-                <p className="text-muted-foreground">Founder · Acme</p>
+              <div className="hidden xl:block text-xs leading-tight text-left">
+                <p className="font-semibold group-hover:text-primary transition-colors">{session?.name ?? "Guest"}</p>
+                <p className="text-muted-foreground truncate max-w-[140px]">{session?.email ?? "Sign in"}</p>
               </div>
-            </div>
+            </button>
           </div>
         </header>
 
