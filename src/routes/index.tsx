@@ -297,7 +297,7 @@ function Dashboard() {
                           borderRadius: 8,
                           fontSize: 12,
                         }}
-                        formatter={(v: number | null) => (v ? [`$${v}k`, ""] : ["—", ""])}
+                        formatter={(v) => [v == null ? "—" : `$${v}k`, ""]}
                       />
                       <Area
                         type="monotone"
