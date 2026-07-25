@@ -123,12 +123,41 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
-
   return (
     <QueryClientProvider client={queryClient}>
-      <AppShell>
-        <Outlet />
-      </AppShell>
+      <AppRouter />
     </QueryClientProvider>
   );
+}
+
+import { useRouterState, useNavigate } from "@tanstack/react-router";
+import { useState as useStateReact } from "react";
+import { getSession } from "@/lib/session";
+
+const PUBLIC_ROUTES = ["/", "/login"];
+
+function AppRouter() {
+  const pathname = useRouterState({ select: (r) => r.location.pathname });
+  const navigate = useNavigate();
+  const isPublic = PUBLIC_ROUTES.includes(pathname);
+  const [checked, setChecked] = useStateReact(false);
+
+  useEffect(() => {
+    if (isPublic) { setChecked(true); return; }
+    if (!getSession()) {
+      navigate({ to: "/login" });
+    } else {
+      setChecked(true);
+    }
+  }, [pathname, isPublic, navigate]);
+
+  if (isPublic) return <Outlet />;
+  if (!checked) {
+    return (
+      <div className="min-h-screen grid place-items-center bg-background">
+        <div className="size-10 rounded-full border-2 border-primary border-t-transparent animate-spin" />
+      </div>
+    );
+  }
+  return <AppShell><Outlet /></AppShell>;
 }
