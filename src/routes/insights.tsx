@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { anomalies, subscriptions, spendByCategory, weekendVsWeekday, currency, categoryColor } from "@/lib/finos-data";
+import { useLiveAnalytics } from "@/lib/data-service";
+import { currency, categoryColor } from "@/lib/finos-data";
 import { SectionHeading, RiskBadge } from "@/components/finos-ui";
 import { AlertTriangle, Repeat, Sparkles, TrendingUp } from "lucide-react";
 
@@ -13,11 +14,23 @@ export const Route = createFileRoute("/insights")({
   component: Insights,
 });
 
+function InsightCard({ icon, tone, title, body }: { icon: React.ReactNode; tone: string; title: string; body: string }) {
+  const colors: Record<string, string> = { danger: "bg-destructive/10 text-destructive", warn: "bg-accent/10 text-accent-foreground", success: "bg-success/10 text-success", info: "bg-primary/10 text-primary" };
+  return (
+    <div className={"p-5 rounded-xl border " + (colors[tone] ?? "bg-muted")}>
+      <div className="size-10 rounded-lg bg-background/60 grid place-items-center mb-2">{icon}</div>
+      <p className="font-semibold text-sm">{title}</p>
+      <p className="text-xs text-muted-foreground mt-1">{body}</p>
+    </div>
+  );
+}
+
 function Insights() {
-  const anom = anomalies();
-  const subs = subscriptions();
-  const cats = spendByCategory();
-  const ww = weekendVsWeekday();
+  const live = useLiveAnalytics();
+  const anom = live.anomalies;
+  const subs = live.subscriptions;
+  const cats = live.spendByCategory;
+  const ww = live.weekendVsWeekday;
   const topCat = cats[0];
   const subTotal = subs.reduce((s, x) => s + x.amount, 0);
 
@@ -34,7 +47,7 @@ function Insights() {
       <div>
         <h2 className="text-lg font-bold font-display mb-3 flex items-center gap-2"><AlertTriangle className="size-5 text-destructive" /> Anomalies & duplicates</h2>
         <div className="space-y-2">
-          {anom.map(a => (
+          {anom.map((a: any) => (
             <div key={a.id} className="p-4 bg-card border border-border rounded-xl">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0 flex-1">
@@ -44,59 +57,62 @@ function Insights() {
                   </div>
                   <p className="text-xs text-muted-foreground capitalize">{a.category} · {new Date(a.date).toLocaleString()}</p>
                   <ul className="mt-2 space-y-1">
-                    {a.reasons.map((r, i) => (
+                    {(a.reasons ?? []).map((r: string, i: number) => (
                       <li key={i} className="text-xs text-muted-foreground flex items-start gap-1.5">
                         <span className="mt-1 size-1 rounded-full bg-muted-foreground shrink-0" /> {r}
                       </li>
                     ))}
                   </ul>
                 </div>
-                <div className="text-right shrink-0">
-                  <p className="font-bold text-destructive tabular-nums">{currency(a.amount, { sign: true })}</p>
+                <div className="shrink-0 text-right">
+                  <p className="font-bold tabular-nums">{currency(Math.abs(a.amount))}</p>
+                  <p className="text-[10px] text-muted-foreground mt-0.5">{a.label}</p>
                 </div>
               </div>
             </div>
           ))}
+          {anom.length === 0 && <p className="text-sm text-muted-foreground">No anomalies detected. Everything looks clean.</p>}
         </div>
       </div>
 
-      <div>
-        <h2 className="text-lg font-bold font-display mb-3 flex items-center gap-2"><Repeat className="size-5 text-primary" /> Detected subscriptions</h2>
-        <div className="grid md:grid-cols-2 gap-3">
-          {subs.map(s => (
-            <div key={s.merchant} className="p-4 bg-card border border-border rounded-xl flex items-center gap-3">
-              <div className="size-10 rounded-lg grid place-items-center text-xs font-bold" style={{ background: `${categoryColor(s.category)}20`, color: categoryColor(s.category) }}>{s.merchant.slice(0, 2).toUpperCase()}</div>
-              <div className="flex-1 min-w-0">
-                <p className="font-medium truncate">{s.merchant}</p>
-                <p className="text-xs text-muted-foreground">{currency(s.amount)}/mo · {currency(s.amount * 12)}/yr</p>
+      <div className="grid lg:grid-cols-2 gap-6">
+        <div>
+          <h2 className="text-lg font-bold font-display mb-3 flex items-center gap-2"><Repeat className="size-5 text-accent-foreground" /> Active subscriptions</h2>
+          <div className="space-y-2">
+            {subs.map(s => (
+              <div key={s.merchant} className="p-4 bg-card border border-border rounded-xl flex items-center justify-between">
+                <div>
+                  <p className="font-semibold text-sm">{s.merchant}</p>
+                  <p className="text-xs text-muted-foreground capitalize">{s.category}</p>
+                </div>
+                <div className="text-right">
+                  <p className="font-bold tabular-nums">{currency(s.amount)}/mo</p>
+                  <p className="text-xs text-muted-foreground">{currency(s.amount * 12)}/yr</p>
+                </div>
               </div>
-              {s.risk > 40 && <RiskBadge risk={s.risk} />}
-            </div>
-          ))}
+            ))}
+            {subs.length === 0 && <p className="text-sm text-muted-foreground">No recurring subscriptions found.</p>}
+          </div>
         </div>
-      </div>
 
-      <div className="p-6 rounded-2xl bg-gradient-to-br from-primary/10 to-transparent border border-primary/20">
-        <div className="flex items-start gap-4">
-          <Sparkles className="size-6 text-primary shrink-0" />
-          <div>
-            <p className="text-xs uppercase tracking-widest text-primary font-semibold">Weekend vs weekday</p>
-            <p className="mt-2 text-sm">You spend <span className="font-bold">{currency(ww.weekend)}</span> on weekends vs <span className="font-bold">{currency(ww.weekday)}</span> on weekdays. That's <span className="font-bold">{Math.round((ww.weekend / (ww.weekend + ww.weekday)) * 100)}%</span> of your spend on just 2 days. Setting a weekend spending cap could add ~${Math.round(ww.weekend * 0.15)} to savings each month.</p>
+        <div className="p-6 bg-card border border-border rounded-xl">
+          <h2 className="text-lg font-bold font-display mb-4 flex items-center gap-2"><Sparkles className="size-5 text-primary" /> AI coaching</h2>
+          <div className="space-y-4 text-sm">
+            <div className="p-3 rounded-lg bg-muted/50">
+              <p className="font-semibold">Spending pattern</p>
+              <p className="text-xs text-muted-foreground mt-1">Weekend spending is {ww.weekend > ww.weekday * 0.3 ? "higher than usual" : "within normal range"}. Consider setting a weekend cap.</p>
+            </div>
+            <div className="p-3 rounded-lg bg-muted/50">
+              <p className="font-semibold">Category insight</p>
+              <p className="text-xs text-muted-foreground mt-1">{topCat ? `${topCat.category} is your biggest category at ${currency(topCat.amount)}.` : "Not enough data yet."}</p>
+            </div>
+            <div className="p-3 rounded-lg bg-muted/50">
+              <p className="font-semibold">Recommendation</p>
+              <p className="text-xs text-muted-foreground mt-1">Review your subscriptions. Cancelling unused ones could save you up to {currency(subTotal * 0.3)}/mo.</p>
+            </div>
           </div>
         </div>
       </div>
-    </div>
-  );
-}
-
-function InsightCard({ icon, tone, title, body }: { icon: React.ReactNode; tone: "danger" | "warn" | "success"; title: string; body: string }) {
-  const bg = tone === "danger" ? "from-destructive/15 to-transparent border-destructive/30" : tone === "warn" ? "from-accent/15 to-transparent border-accent/30" : "from-success/15 to-transparent border-success/30";
-  const c = tone === "danger" ? "text-destructive" : tone === "warn" ? "text-accent-foreground" : "text-success";
-  return (
-    <div className={"p-5 rounded-xl bg-gradient-to-br border " + bg}>
-      <div className={"size-10 rounded-lg bg-background/60 grid place-items-center mb-3 " + c}>{icon}</div>
-      <p className="font-bold font-display">{title}</p>
-      <p className="text-xs text-muted-foreground mt-1">{body}</p>
     </div>
   );
 }

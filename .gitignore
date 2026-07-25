@@ -20,6 +20,13 @@ dist-ssr
 .wrangler/
 .dev.vars
 
+# Secrets — bank + Supabase credentials. NOTE: .env is already tracked in git;
+# run `git rm --cached .env` once to stop committing it.
+.env
+.env.*
+!.env.example
+credentials.md
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

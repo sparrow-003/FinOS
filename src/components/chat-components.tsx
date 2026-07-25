@@ -3,7 +3,9 @@
 // Renders structured AIResponse data into interactive visual components
 // that appear inline inside the assistant chat messages.
 
-import { type ReactNode } from "react";
+import { type ReactNode, useMemo } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import {
   AreaChart,
   Area,
@@ -38,6 +40,7 @@ import {
   Sun,
   Briefcase,
   Building2,
+  LayoutDashboard,
   type LucideIcon,
 } from "lucide-react";
 import { AnimatedNumber } from "@/components/finos-ui";
@@ -792,9 +795,21 @@ export function AIResponseRenderer({ response }: { response: AIResponse }) {
       )}
 
       {/* Charts */}
-      {response.charts?.map((spec, i) => (
-        <ChartCard key={i} spec={spec} />
-      ))}
+      {response.charts && response.charts.length > 0 && (
+        <>
+          {response.charts.length > 1 && (
+            <div className="flex items-center gap-2 text-xs text-slate-400 border-b border-slate-700 pb-1 mb-1">
+              <LayoutDashboard className="w-3.5 h-3.5" />
+              Dashboard ({response.charts.length} charts)
+            </div>
+          )}
+          <div className={response.charts.length > 1 ? "grid grid-cols-1 md:grid-cols-2 gap-4 mt-2" : undefined}>
+            {response.charts.map((spec, i) => (
+              <ChartCard key={i} spec={spec} />
+            ))}
+          </div>
+        </>
+      )}
 
       {/* Transactions table */}
       {response.transactions && <TransactionList transactions={response.transactions} />}
@@ -856,4 +871,14 @@ function renderInline(text: string): ReactNode {
   }
 
   return parts.length > 0 ? parts : text;
+}
+
+export function ChatMarkdown({ children }: { children: string }) {
+  return (
+    <div className="prose prose-invert prose-sm max-w-none [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-border [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_th]:bg-muted [&_th]:font-semibold [&_td]:border [&_td]:border-border [&_td]:px-3 [&_td]:py-2 [&_h1]:text-lg [&_h1]:font-bold [&_h1]:font-display [&_h1]:tracking-tight [&_h2]:text-base [&_h2]:font-bold [&_h2]:font-display [&_h2]:mt-4 [&_h2]:mb-2 [&_h3]:text-sm [&_h3]:font-semibold [&_h3]:mt-3 [&_h3]:mb-1 [&_ul]:list-disc [&_ul]:ml-5 [&_ol]:list-decimal [&_ol]:ml-5 [&_li]:mb-0.5 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:rounded [&_code]:bg-muted [&_code]:text-[11px] [&_code]:font-mono [&_pre]:bg-muted [&_pre]:p-3 [&_pre]:rounded-xl [&_pre]:overflow-x-auto [&_pre]:text-xs [&_p]:leading-relaxed [&_hr]:border-border [&_blockquote]:border-l-2 [&_blockquote]:border-primary/50 [&_blockquote]:pl-4 [&_blockquote]:text-muted-foreground [&_blockquote]:italic]">
+      <ReactMarkdown remarkPlugins={[remarkGfm]}>
+        {children}
+      </ReactMarkdown>
+    </div>
+  );
 }

@@ -1,14 +1,11 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import {
-  getBankToken,
-  createBankAccount,
-  getBankAccounts,
-  getBankAccountBalance,
-  getBankAccountTransactions,
-  createBankTransaction,
-} from "./bank-api";
+import { bankingService } from "./banking/service";
+import { syncAll } from "./banking/sync-service";
+import * as repo from "./banking/supabase-repo";
 import type { Account } from "./finos-data";
+
+export { connectBank, syncBank, fetchAccountsApi, fetchAccountByIdApi, fetchBalancesApi, fetchTransactionsApi } from "./api/bank.functions";
 
 const ACCOUNT_TYPE_MAP: Record<string, Account["type"]> = {
   CACC: "checking",
@@ -33,228 +30,116 @@ function nextColor(): string {
   return COLORS[colorIndex++ % COLORS.length];
 }
 
-function toAccount(b: Awaited<ReturnType<typeof createBankAccount>>, linkedId: string): Account {
+function toAccount(
+  dto: { id: string; nickname: string; type: string; currency: string; balance: number; accountNumber?: string },
+  linkedId: string,
+): Account {
   return {
     id: linkedId,
-    bank: b.bankName,
-    name: b.nickname,
-    last4: b.identification.slice(-4),
-    type: ACCOUNT_TYPE_MAP[b.typeCode] ?? "checking",
-    balance: b.balance,
+    bank: "OBIE Sandbox",
+    name: dto.nickname,
+    last4: (dto.accountNumber ?? dto.id).slice(-4),
+    type: (ACCOUNT_TYPE_MAP[dto.type] as Account["type"]) ?? "checking",
+    balance: dto.balance,
     color: nextColor(),
   };
 }
 
-/**
- * Safe access to supabaseAdmin — returns null if the service role key is not configured.
- * This allows the app to work in development without Supabase admin credentials.
- */
-async function getDb() {
-  try {
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    return supabaseAdmin;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Get the current user ID from the request context.
- * Falls back to a demo user ID for development.
- */
-function getUserId(): string {
-  try {
-    // In production, this would come from the auth middleware
-    // For now, use a deterministic demo user
-    return process.env.DEMO_USER_ID ?? "00000000-0000-0000-0000-000000000001";
-  } catch {
-    return "00000000-0000-0000-0000-000000000001";
-  }
-}
-
-// ---------------------------------------------------------------------------
-// linkBankAccount — create a bank account in the sandbox + persist to Supabase
-// ---------------------------------------------------------------------------
 export const linkBankAccount = createServerFn({ method: "POST" })
-  .validator(
-    z.object({
-      nickname: z.string().optional(),
-    }),
-  )
+  .validator(z.object({ nickname: z.string().optional() }))
   .handler(async ({ data }) => {
-    const token = await getBankToken();
-    if (!token) throw new Error("Failed to authenticate with bank");
+    const { createAccount } = await import("./banking/raw-api");
+    const { normalizeAccount } = await import("./banking/normalizer");
+    const { upsertAccounts } = await import("./banking/supabase-repo");
 
-    const bankAcct = await createBankAccount(data.nickname);
-    const userId = getUserId();
-    const acct = toAccount(bankAcct, `bank-${bankAcct.accountId}`);
-
-    // Persist to Supabase linked_accounts table
-    const db = await getDb();
-    if (db) {
-      const { error: insertError } = await db.from("linked_accounts").insert({
-        user_id: userId,
-        bank_account_id: bankAcct.accountId,
-        nickname: bankAcct.nickname,
-        account_type: ACCOUNT_TYPE_MAP[bankAcct.typeCode] ?? "checking",
-        currency: bankAcct.currency,
-        balance: bankAcct.balance,
-        bank_name: bankAcct.bankName,
-        identification: bankAcct.identification,
-        last_four: bankAcct.identification.slice(-4),
-        status: "active",
-      });
-
-      if (insertError) {
-        console.error("[bank.functions] Failed to persist linked account:", insertError);
-      }
-    } else {
-      console.info(
-        "[bank.functions] Supabase admin client not available — skipping DB persistence",
-      );
-    }
-
-    return acct;
+    const raw = await createAccount(data.nickname);
+    const acct = normalizeAccount(raw, raw.balance);
+    await upsertAccounts([acct]);
+    return toAccount(acct, `bank-${acct.id}`);
   });
 
-// ---------------------------------------------------------------------------
-// fetchLinkedAccounts — get all bank accounts from sandbox
-// ---------------------------------------------------------------------------
 export const fetchLinkedAccounts = createServerFn({ method: "GET" }).handler(async () => {
-  const token = await getBankToken();
-  if (!token) return [];
-
-  const bankAccounts = await getBankAccounts();
-  return bankAccounts.map((b, i) => {
+  const dtos = await bankingService.getAccounts();
+  return dtos.map((d, i) => {
     colorIndex = i;
-    return toAccount(b, `bank-${b.accountId}`);
+    return toAccount(d, `bank-${d.id}`);
   });
 });
 
-// ---------------------------------------------------------------------------
-// fetchAccountBalance — get balance for a specific account
-// ---------------------------------------------------------------------------
 export const fetchAccountBalance = createServerFn({ method: "GET" })
   .validator(z.object({ accountId: z.string() }))
   .handler(async ({ data }) => {
-    return getBankAccountBalance(data.accountId.replace("bank-", ""));
+    const rawId = data.accountId.replace("bank-", "");
+    const balances = await bankingService.getAccountBalances(rawId);
+    return {
+      amount: balances[0]?.currentBalance ?? 0,
+      currency: balances[0]?.currency ?? "GBP",
+      creditDebitIndicator: balances[0]?.creditDebitIndicator ?? "Credit",
+    };
   });
 
-// ---------------------------------------------------------------------------
-// fetchAccountTransactions — get transactions for a specific account
-// ---------------------------------------------------------------------------
 export const fetchAccountTransactions = createServerFn({ method: "GET" })
   .validator(z.object({ accountId: z.string() }))
   .handler(async ({ data }) => {
     const rawId = data.accountId.replace("bank-", "");
-    const txs = await getBankAccountTransactions(rawId);
-    return txs.map((t, i) => ({
+    const txns = await bankingService.getTransactions(rawId);
+    return txns.map((t, i) => ({
       id: `btx-${i}`,
-      date: t.bookingDateTime,
+      date: t.date,
       accountId: data.accountId,
-      merchant: t.merchantName || t.transactionInformation,
+      merchant: t.merchant,
       category: "other" as const,
       amount: t.creditDebitIndicator === "Credit" ? t.amount : -t.amount,
-      risk: 10,
+      risk: t.risk,
       reasons: ["Verified bank transaction"],
     }));
   });
 
-// ---------------------------------------------------------------------------
-// createBankTx — create a new transaction in the sandbox
-// ---------------------------------------------------------------------------
 export const createBankTx = createServerFn({ method: "POST" })
   .validator(
-    z.object({
-      accountId: z.string(),
-      amount: z.number().optional(),
-      info: z.string().optional(),
-    }),
+    z.object({ accountId: z.string(), amount: z.number().optional(), info: z.string().optional() }),
   )
   .handler(async ({ data }) => {
-    const rawId = data.accountId.replace("bank-", "");
-    return createBankTransaction(rawId, {
-      amount: data.amount,
-      info: data.info,
-    });
+    const { createTransaction } = await import("./banking/raw-api");
+    const raw = await createTransaction(
+      data.accountId.replace("bank-", ""),
+      data.amount,
+      data.info,
+    );
+    return {
+      transactionId: raw.TransactionId,
+      amount: Number.parseFloat(raw.Amount.Amount),
+      currency: raw.Amount.Currency,
+      creditDebitIndicator: raw.CreditDebitIndicator,
+      status: raw.Status,
+      bookingDateTime: raw.BookingDateTime,
+      transactionInformation: raw.TransactionInformation ?? "",
+      merchantName: raw.TransactionInformation ?? "",
+    };
   });
 
-// ---------------------------------------------------------------------------
-// testBankConnection — end-to-end test of the bank API
-// ---------------------------------------------------------------------------
 export const testBankConnection = createServerFn({ method: "GET" }).handler(async () => {
   const results: Array<{ step: string; status: string; detail?: string }> = [];
 
-  // Step 1: Get token
+  const conn = await bankingService.testConnection();
+  results.push({ step: "getAccessToken", status: conn.ok ? "ok" : "error", detail: conn.message });
+  if (!conn.ok) return { success: false, results };
+
   try {
-    const token = await getBankToken();
-    results.push({
-      step: "getBankToken",
-      status: "ok",
-      detail: `Token obtained (${token.slice(0, 20)}...)`,
-    });
+    const acct = await bankingService.getAccounts();
+    results.push({ step: "getBankAccounts", status: "ok", detail: `${acct.length} account(s) found` });
   } catch (e) {
-    results.push({
-      step: "getBankToken",
-      status: "error",
-      detail: String(e),
-    });
-    return { success: false, results };
+    results.push({ step: "getBankAccounts", status: "error", detail: String(e) });
   }
 
-  // Step 2: Create an account
-  let accountId: string | null = null;
   try {
-    const acct = await createBankAccount("Test Connection");
-    accountId = acct.accountId;
-    results.push({
-      step: "createBankAccount",
-      status: "ok",
-      detail: `Account ${acct.accountId} created (${acct.nickname})`,
-    });
+    const balances = await bankingService.getBalances();
+    results.push({ step: "getBalances", status: "ok", detail: `${balances.length} balance(s) found` });
   } catch (e) {
-    results.push({
-      step: "createBankAccount",
-      status: "error",
-      detail: String(e),
-    });
-    return { success: false, results };
-  }
-
-  // Step 3: List accounts
-  try {
-    const accounts = await getBankAccounts();
-    results.push({
-      step: "getBankAccounts",
-      status: "ok",
-      detail: `${accounts.length} account(s) found`,
-    });
-  } catch (e) {
-    results.push({
-      step: "getBankAccounts",
-      status: "error",
-      detail: String(e),
-    });
-  }
-
-  // Step 4: Get transactions
-  try {
-    const txs = await getBankAccountTransactions(accountId!);
-    results.push({
-      step: "getBankAccountTransactions",
-      status: "ok",
-      detail: `${txs.length} transaction(s) found`,
-    });
-  } catch (e) {
-    results.push({
-      step: "getBankAccountTransactions",
-      status: "error",
-      detail: String(e),
-    });
+    results.push({ step: "getBalances", status: "error", detail: String(e) });
   }
 
   return { success: true, results };
 });
 
-// Re-export for convenience
-export { getBankToken as refreshBankToken };
+export { getAccessToken as refreshBankToken } from "./banking/token-store";

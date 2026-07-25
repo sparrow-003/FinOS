@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { healthScore, savingsRate, totalDebt, monthlyIncome, monthlyExpenses, ACCOUNTS, currency } from "@/lib/finos-data";
+import { useLiveAnalytics, useAccounts } from "@/lib/data-service";
+import { currency } from "@/lib/finos-data";
 import { SectionHeading } from "@/components/finos-ui";
 import { CheckCircle2, AlertCircle, XCircle } from "lucide-react";
 
@@ -30,10 +31,13 @@ function Metric({ label, value, target, ok, ideal }: { label: string; value: str
 }
 
 function Health() {
-  const score = healthScore();
-  const sr = savingsRate();
-  const debtRatio = Math.round((totalDebt() / (monthlyIncome() * 12)) * 100);
-  const emergencyMonths = Math.round((ACCOUNTS.find(a => a.id === "sav-01")!.balance / monthlyExpenses()) * 10) / 10;
+  const live = useLiveAnalytics();
+  const { data: accounts = [] } = useAccounts();
+  const score = live.healthScore;
+  const sr = live.savingsRate;
+  const debtRatio = Math.round((live.totalDebt / (live.monthlyIncome * 12)) * 100);
+  const checking = accounts.filter((a) => a.type === "checking" || a.type === "savings");
+  const emergencyMonths = Math.round((checking.reduce((s, a) => s + (a.balance ?? 0), 0) / live.monthlyExpenses) * 10) / 10;
 
   const tier =
     score >= 80 ? { label: "Excellent", color: "text-success" } :
@@ -41,57 +45,39 @@ function Health() {
     score >= 40 ? { label: "Fair", color: "text-accent-foreground" } :
                   { label: "Needs work", color: "text-destructive" };
 
-  const tips = [
-    { h: "Cancel duplicate Netflix subscription", body: "Save $23/mo — same content, no benefit.", saved: 23 },
-    { h: "Refinance auto loan", body: "SoFi has 6.9% APR; you'd qualify for 5.4% today.", saved: 42 },
-    { h: "Move idle cash to high-yield savings", body: "Your Chase Checking has $8.4k earning 0.01%. Move $5k to Marcus at 4.5%.", saved: 18 },
-    { h: "Set up round-up transfers", body: "Averages $22/mo into your Emergency Fund with zero effort.", saved: 22 },
-  ];
+  const tips: { h: string; body: string; saved: number }[] = [];
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-      <SectionHeading eyebrow="Analytics" title="Financial Health Score" description="A 0–100 score across savings rate, debt, emergency fund, and behavior." />
+      <SectionHeading eyebrow="Analytics" title="Financial health" description={`Score: ${score}/100 · ${tier.label}`} />
 
-      <div className="p-8 rounded-2xl bg-gradient-to-br from-primary/10 via-accent/5 to-transparent border border-primary/20 grid md:grid-cols-[auto_1fr] items-center gap-8">
-        <div className="relative grid place-items-center">
-          <svg viewBox="0 0 160 160" className="size-52 -rotate-90">
-            <circle cx="80" cy="80" r="70" stroke="hsl(var(--muted))" strokeWidth="12" fill="none" />
-            <circle cx="80" cy="80" r="70" stroke="hsl(var(--primary))" strokeWidth="12" fill="none" strokeLinecap="round"
-              strokeDasharray={`${(score / 100) * 439.8} 439.8`} className="transition-all duration-1000" />
-          </svg>
-          <div className="absolute inset-0 grid place-items-center text-center">
-            <div>
-              <div className="text-5xl font-bold font-display tabular-nums">{score}</div>
-              <div className={"text-sm font-bold " + tier.color}>{tier.label}</div>
-            </div>
-          </div>
-        </div>
-        <div>
-          <p className="text-xs uppercase tracking-widest text-primary font-semibold mb-2">What this means</p>
-          <p className="text-lg font-medium leading-relaxed">You're in <span className={tier.color + " font-bold"}>{tier.label.toLowerCase()}</span> financial shape. Your savings rate is strong and emergency fund is nearly full. Focus next on reducing your credit card balance to lift your score above 80.</p>
+      <div className="p-10 bg-card border border-border rounded-2xl text-center space-y-4">
+        <p className="text-xs uppercase tracking-widest text-muted-foreground">Financial Health Score</p>
+        <p className={"text-7xl font-bold font-display " + tier.color}>{score}</p>
+        <p className={"text-lg font-semibold " + tier.color}>{tier.label}</p>
+        <div className="max-w-md mx-auto h-3 bg-muted rounded-full overflow-hidden">
+          <div className={"h-full rounded-full transition-all duration-1000 " + (score >= 60 ? "gradient-primary" : "bg-destructive")} style={{ width: `${score}%` }} />
         </div>
       </div>
 
       <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Metric label="Savings Rate" value={`${sr}%`} target="≥ 20%" ok={sr >= 20 ? "good" : sr >= 10 ? "fair" : "poor"} ideal="You save this fraction of income each month." />
-        <Metric label="Debt-to-income" value={`${debtRatio}%`} target="≤ 35%" ok={debtRatio <= 35 ? "good" : debtRatio <= 50 ? "fair" : "poor"} ideal="Total debt as a share of annual income." />
-        <Metric label="Emergency Fund" value={`${emergencyMonths} mo`} target="≥ 3 mo" ok={emergencyMonths >= 3 ? "good" : emergencyMonths >= 1 ? "fair" : "poor"} ideal="Months your savings would cover expenses." />
-        <Metric label="Budget Adherence" value="87%" target="≥ 90%" ok="fair" ideal="How often you stay within category budgets." />
+        <Metric label="Savings Rate" value={`${sr}%`} target="≥ 20%" ok={sr >= 20 ? "good" : sr >= 10 ? "fair" : "poor"} ideal="Aim to save at least 20% of monthly income. Auto-transfers help." />
+        <Metric label="Debt-to-Income" value={`${debtRatio}%`} target="≤ 36%" ok={debtRatio <= 36 ? "good" : debtRatio <= 43 ? "fair" : "poor"} ideal="Keep total debt payments below 36% of gross monthly income." />
+        <Metric label="Emergency Fund" value={`${emergencyMonths}x`} target="≥ 6 months" ok={emergencyMonths >= 6 ? "good" : emergencyMonths >= 3 ? "fair" : "poor"} ideal="Your emergency fund should cover 3–6 months of essential expenses." />
+        <Metric label="Net Worth" value={currency(live.netWorth, { compact: true })} target="Positive & growing" ok={live.netWorth > 0 ? "good" : "poor"} ideal="Track net worth monthly. Aim for 10%+ annual growth." />
       </div>
 
-      <div>
-        <h2 className="text-lg font-bold font-display mb-4">AI improvement plan</h2>
-        <div className="grid md:grid-cols-2 gap-4">
+      <div className="p-6 rounded-2xl bg-gradient-to-br from-primary/10 to-transparent border border-primary/20">
+        <p className="text-xs uppercase tracking-widest text-primary font-semibold">AI coaching tips</p>
+        <div className="mt-4 space-y-4">
           {tips.map((t, i) => (
-            <div key={i} className="p-5 bg-card border border-border rounded-xl shadow-card">
-              <div className="flex items-start justify-between gap-3 mb-2">
-                <p className="font-semibold">{t.h}</p>
-                <div className="text-right">
-                  <p className="text-[10px] uppercase text-muted-foreground">Est. savings</p>
-                  <p className="text-lg font-bold text-success">${t.saved}/mo</p>
-                </div>
+            <div key={i} className="flex items-start gap-3">
+              <span className="size-6 rounded-full gradient-primary text-primary-foreground text-xs font-bold grid place-items-center shrink-0 mt-0.5">{i + 1}</span>
+              <div>
+                <p className="text-sm font-semibold">{t.h}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{t.body}</p>
+                <p className="text-xs text-success font-semibold mt-0.5">Could save ${t.saved}/mo</p>
               </div>
-              <p className="text-sm text-muted-foreground">{t.body}</p>
             </div>
           ))}
         </div>

@@ -1,7 +1,9 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { ArrowRight, Mail, Lock, Sparkles } from "lucide-react";
+import { ArrowRight, Mail, Lock, Sparkles, Wand2, Loader2, Building2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { getSession, signIn } from "@/lib/session";
+import { toast } from "sonner";
 
 export const Route = createFileRoute("/login")({
   head: () => ({
@@ -17,21 +19,61 @@ export const Route = createFileRoute("/login")({
 
 function LoginPage() {
   const navigate = useNavigate();
-  const [email, setEmail] = useState("founder@acme.co");
-  const [password, setPassword] = useState("demo1234");
+  const qc = useQueryClient();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
 
   useEffect(() => {
     if (getSession()) navigate({ to: "/dashboard" });
   }, [navigate]);
 
+  // The hackathon bank credentials live server-side (BANK_USERNAME / BANK_PASSWORD)
+  // so they're never shipped in the client bundle — the button fetches them on click.
+  const autofill = useMutation({
+    mutationFn: async () => {
+      const { getDemoCredentials } = await import("@/lib/live.functions");
+      return getDemoCredentials();
+    },
+    onSuccess: (creds) => {
+      if (!creds.available) {
+        toast.error("No bank credentials configured", { description: "Set BANK_USERNAME and BANK_PASSWORD in .env" });
+        return;
+      }
+      setEmail(creds.username);
+      setPassword(creds.password);
+      setStatus("Hackathon bank credentials filled — press Sign in to pull live accounts.");
+      toast.success("Credentials filled");
+    },
+    onError: (e) => toast.error(`Could not load credentials: ${(e as Error).message}`),
+  });
+
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!email.includes("@")) return;
+    if (!email.includes("@") || !password) return;
     setBusy(true);
-    await new Promise((r) => setTimeout(r, 600));
-    signIn(email);
-    navigate({ to: "/dashboard" });
+    setStatus("Authenticating with the bank…");
+    try {
+      const { bankLogin } = await import("@/lib/live.functions");
+      const res = await bankLogin({ data: { username: email, password } });
+
+      if (res.ok) {
+        toast.success(`Signed in to the bank — ${res.accounts} live account${res.accounts === 1 ? "" : "s"}`);
+        // Drop any cached sample data so the dashboard opens on live figures.
+        qc.removeQueries({ queryKey: ["bank"] });
+      } else {
+        // A failed bank auth still lets you in on sample data — but say so plainly.
+        toast.warning("Bank sign-in failed — showing sample data", { description: res.error });
+      }
+      signIn(email);
+      navigate({ to: "/dashboard" });
+    } catch (err) {
+      toast.error(`Sign-in error: ${(err as Error).message}`);
+      setStatus(null);
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -69,7 +111,10 @@ function LoginPage() {
           </Link>
 
           <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight">Welcome back</h1>
-          <p className="mt-2 text-sm text-muted-foreground">Sign in to your command center. Any email + password works for the demo.</p>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Sign in with your bank ID to pull live accounts and transactions. Press{" "}
+            <span className="font-semibold text-foreground">Autofill</span> to use the hackathon sandbox credentials.
+          </p>
 
           <form onSubmit={onSubmit} className="mt-8 space-y-4">
             <div>
@@ -90,7 +135,15 @@ function LoginPage() {
             <div>
               <div className="flex items-baseline justify-between">
                 <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider" htmlFor="password">Password</label>
-                <button type="button" className="text-xs text-primary hover:underline">Forgot?</button>
+                {/* ponytail: demo auth accepts any credentials, so there's nothing to
+                    reset — say so instead of faking a reset email. */}
+                <button
+                  type="button"
+                  onClick={() => toast.info("No password to reset", { description: "This demo accepts any email and password. Continue as guest if you'd rather skip it." })}
+                  className="text-xs text-primary hover:underline"
+                >
+                  Forgot?
+                </button>
               </div>
               <div className="mt-1.5 relative">
                 <Lock className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
@@ -111,13 +164,31 @@ function LoginPage() {
               Keep me signed in for 30 days
             </label>
 
-            <button
-              type="submit"
-              disabled={busy}
-              className="w-full h-11 rounded-lg gradient-primary text-primary-foreground font-semibold shadow-glow hover-lift inline-flex items-center justify-center gap-2 disabled:opacity-60"
-            >
-              {busy ? "Signing in…" : (<>Sign in <ArrowRight className="size-4" /></>)}
-            </button>
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                disabled={busy || !email || !password}
+                className="flex-1 h-11 rounded-lg gradient-primary text-primary-foreground font-semibold shadow-glow hover-lift inline-flex items-center justify-center gap-2 disabled:opacity-60"
+              >
+                {busy ? (<><Loader2 className="size-4 animate-spin" /> Signing in…</>) : (<>Sign in <ArrowRight className="size-4" /></>)}
+              </button>
+              <button
+                type="button"
+                onClick={() => autofill.mutate()}
+                disabled={autofill.isPending || busy}
+                title="Fill the hackathon bank ID and password"
+                className="h-11 px-4 rounded-lg border border-primary/40 bg-primary/10 text-primary font-semibold text-sm hover:bg-primary/20 transition-colors inline-flex items-center gap-1.5 disabled:opacity-60 shrink-0"
+              >
+                {autofill.isPending ? <Loader2 className="size-4 animate-spin" /> : <Wand2 className="size-4" />}
+                Autofill
+              </button>
+            </div>
+
+            {status && (
+              <p className="text-xs text-muted-foreground bg-muted/40 rounded-lg px-3 py-2 flex items-start gap-1.5">
+                <Building2 className="size-3.5 mt-0.5 shrink-0 text-primary" /> {status}
+              </p>
+            )}
 
             <div className="relative py-2">
               <div className="absolute inset-0 flex items-center"><div className="w-full border-t border-border" /></div>
@@ -126,10 +197,14 @@ function LoginPage() {
 
             <button
               type="button"
-              onClick={() => { signIn("guest@finos.demo"); navigate({ to: "/dashboard" }); }}
+              onClick={() => {
+                signIn("guest@finos.demo");
+                toast.info("Guest mode", { description: "No bank session — pages fall back to sample data." });
+                navigate({ to: "/dashboard" });
+              }}
               className="w-full h-11 rounded-lg border border-border bg-card font-semibold text-sm hover:bg-muted transition-colors"
             >
-              Continue as guest
+              Continue as guest (sample data)
             </button>
           </form>
 

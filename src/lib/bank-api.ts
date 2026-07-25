@@ -193,8 +193,6 @@ function randomDigits(length: number): string {
   return result;
 }
 
-const NICKNAMES = ["Savings", "Rainy Day", "Bills", "Holiday Fund", "Everyday", "Emergency"];
-
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -229,7 +227,7 @@ export async function createBankAccount(nickname?: string): Promise<BankAccount>
   const identification = randomDigits(14);
   const secondaryId = randomDigits(5);
   const balance = (Math.random() * 5000).toFixed(2);
-  const chosenNickname = nickname ?? NICKNAMES[Math.floor(Math.random() * NICKNAMES.length)];
+  const chosenNickname = nickname ?? "Account";
 
   const body = {
     Nickname: chosenNickname,

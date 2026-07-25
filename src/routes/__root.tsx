@@ -12,6 +12,8 @@ import { useEffect, type ReactNode } from "react";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { AppShell } from "../components/app-shell";
+import { hydratePrefs } from "../lib/prefs";
+import { Toaster } from "../components/ui/sonner";
 import { Agentation } from "agentation";
 
 function NotFoundComponent() {
@@ -124,9 +126,12 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  // Applies the saved theme / density / currency once we're past hydration.
+  useEffect(() => { hydratePrefs(); }, []);
   return (
     <QueryClientProvider client={queryClient}>
       <AppRouter />
+      <Toaster position="bottom-right" richColors closeButton />
       {import.meta.env.DEV && <Agentation />}
     </QueryClientProvider>
   );

@@ -107,6 +107,12 @@
   --chart-5: hsl(0 72% 51%);
 }
 
+/* Compact mode (Settings › Appearance). Tailwind spacing is rem-based, so
+   shrinking the root size densifies every layout at once. */
+html.compact {
+  font-size: 14px;
+}
+
 .dark {
   --background: hsl(240 20% 4%);
   --foreground: hsl(0 0% 96%);
@@ -182,6 +188,58 @@
 @keyframes count-up {
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+/* --- AI chat -------------------------------------------------------------- */
+
+/* Caret that trails the streaming answer, so it reads as being typed. */
+@keyframes caret-blink {
+  0%, 45% { opacity: 1; }
+  55%, 100% { opacity: 0; }
+}
+.stream-caret {
+  display: inline-block;
+  width: 0.5ch;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  border-radius: 1px;
+  background: var(--primary);
+  animation: caret-blink 1s steps(1) infinite;
+}
+
+/* Three-dot "thinking" pulse, used before the first token arrives. */
+@keyframes typing-bounce {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.45; }
+  30% { transform: translateY(-5px); opacity: 1; }
+}
+.typing-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--primary);
+  animation: typing-bounce 1.1s ease-in-out infinite;
+}
+
+/* Message entrance: rises and settles rather than simply appearing. */
+@keyframes message-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  60% { opacity: 1; }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.animate-message-in {
+  animation: message-in 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Respect users who ask the OS to reduce motion. */
+@media (prefers-reduced-motion: reduce) {
+  .stream-caret,
+  .typing-dot,
+  .animate-message-in {
+    animation: none;
+  }
+  .stream-caret { opacity: 1; }
 }
 
 @utility shadow-card { box-shadow: var(--shadow-card); }

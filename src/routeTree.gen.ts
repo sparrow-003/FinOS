@@ -25,6 +25,7 @@ import { Route as IncomeRouteImport } from './routes/income'
 import { Route as InsightsRouteImport } from './routes/insights'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as NotificationsRouteImport } from './routes/notifications'
+import { Route as PaymentsRouteImport } from './routes/payments'
 import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as RecommendationsRouteImport } from './routes/recommendations'
 import { Route as ReportsRouteImport } from './routes/reports'
@@ -32,6 +33,7 @@ import { Route as RulesRouteImport } from './routes/rules'
 import { Route as SearchRouteImport } from './routes/search'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SetupRouteImport } from './routes/setup'
+import { Route as SmartWorkflowsRouteImport } from './routes/smart-workflows'
 import { Route as SpendingRouteImport } from './routes/spending'
 import { Route as TransactionsRouteImport } from './routes/transactions'
 
@@ -115,6 +117,11 @@ const NotificationsRoute = NotificationsRouteImport.update({
   path: '/notifications',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PaymentsRoute = PaymentsRouteImport.update({
+  id: '/payments',
+  path: '/payments',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ProfileRoute = ProfileRouteImport.update({
   id: '/profile',
   path: '/profile',
@@ -150,6 +157,11 @@ const SetupRoute = SetupRouteImport.update({
   path: '/setup',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SmartWorkflowsRoute = SmartWorkflowsRouteImport.update({
+  id: '/smart-workflows',
+  path: '/smart-workflows',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SpendingRoute = SpendingRouteImport.update({
   id: '/spending',
   path: '/spending',
@@ -178,6 +190,7 @@ export interface FileRoutesByFullPath {
   '/insights': typeof InsightsRoute
   '/login': typeof LoginRoute
   '/notifications': typeof NotificationsRoute
+  '/payments': typeof PaymentsRoute
   '/profile': typeof ProfileRoute
   '/recommendations': typeof RecommendationsRoute
   '/reports': typeof ReportsRoute
@@ -185,6 +198,7 @@ export interface FileRoutesByFullPath {
   '/search': typeof SearchRoute
   '/settings': typeof SettingsRoute
   '/setup': typeof SetupRoute
+  '/smart-workflows': typeof SmartWorkflowsRoute
   '/spending': typeof SpendingRoute
   '/transactions': typeof TransactionsRoute
 }
@@ -205,6 +219,7 @@ export interface FileRoutesByTo {
   '/insights': typeof InsightsRoute
   '/login': typeof LoginRoute
   '/notifications': typeof NotificationsRoute
+  '/payments': typeof PaymentsRoute
   '/profile': typeof ProfileRoute
   '/recommendations': typeof RecommendationsRoute
   '/reports': typeof ReportsRoute
@@ -212,6 +227,7 @@ export interface FileRoutesByTo {
   '/search': typeof SearchRoute
   '/settings': typeof SettingsRoute
   '/setup': typeof SetupRoute
+  '/smart-workflows': typeof SmartWorkflowsRoute
   '/spending': typeof SpendingRoute
   '/transactions': typeof TransactionsRoute
 }
@@ -233,6 +249,7 @@ export interface FileRoutesById {
   '/insights': typeof InsightsRoute
   '/login': typeof LoginRoute
   '/notifications': typeof NotificationsRoute
+  '/payments': typeof PaymentsRoute
   '/profile': typeof ProfileRoute
   '/recommendations': typeof RecommendationsRoute
   '/reports': typeof ReportsRoute
@@ -240,6 +257,7 @@ export interface FileRoutesById {
   '/search': typeof SearchRoute
   '/settings': typeof SettingsRoute
   '/setup': typeof SetupRoute
+  '/smart-workflows': typeof SmartWorkflowsRoute
   '/spending': typeof SpendingRoute
   '/transactions': typeof TransactionsRoute
 }
@@ -262,6 +280,7 @@ export interface FileRouteTypes {
     | '/insights'
     | '/login'
     | '/notifications'
+    | '/payments'
     | '/profile'
     | '/recommendations'
     | '/reports'
@@ -269,6 +288,7 @@ export interface FileRouteTypes {
     | '/search'
     | '/settings'
     | '/setup'
+    | '/smart-workflows'
     | '/spending'
     | '/transactions'
   fileRoutesByTo: FileRoutesByTo
@@ -289,6 +309,7 @@ export interface FileRouteTypes {
     | '/insights'
     | '/login'
     | '/notifications'
+    | '/payments'
     | '/profile'
     | '/recommendations'
     | '/reports'
@@ -296,6 +317,7 @@ export interface FileRouteTypes {
     | '/search'
     | '/settings'
     | '/setup'
+    | '/smart-workflows'
     | '/spending'
     | '/transactions'
   id:
@@ -316,6 +338,7 @@ export interface FileRouteTypes {
     | '/insights'
     | '/login'
     | '/notifications'
+    | '/payments'
     | '/profile'
     | '/recommendations'
     | '/reports'
@@ -323,6 +346,7 @@ export interface FileRouteTypes {
     | '/search'
     | '/settings'
     | '/setup'
+    | '/smart-workflows'
     | '/spending'
     | '/transactions'
   fileRoutesById: FileRoutesById
@@ -344,6 +368,7 @@ export interface RootRouteChildren {
   InsightsRoute: typeof InsightsRoute
   LoginRoute: typeof LoginRoute
   NotificationsRoute: typeof NotificationsRoute
+  PaymentsRoute: typeof PaymentsRoute
   ProfileRoute: typeof ProfileRoute
   RecommendationsRoute: typeof RecommendationsRoute
   ReportsRoute: typeof ReportsRoute
@@ -351,6 +376,7 @@ export interface RootRouteChildren {
   SearchRoute: typeof SearchRoute
   SettingsRoute: typeof SettingsRoute
   SetupRoute: typeof SetupRoute
+  SmartWorkflowsRoute: typeof SmartWorkflowsRoute
   SpendingRoute: typeof SpendingRoute
   TransactionsRoute: typeof TransactionsRoute
 }
@@ -469,6 +495,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof NotificationsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/payments': {
+      id: '/payments'
+      path: '/payments'
+      fullPath: '/payments'
+      preLoaderRoute: typeof PaymentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/profile': {
       id: '/profile'
       path: '/profile'
@@ -518,6 +551,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SetupRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/smart-workflows': {
+      id: '/smart-workflows'
+      path: '/smart-workflows'
+      fullPath: '/smart-workflows'
+      preLoaderRoute: typeof SmartWorkflowsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/spending': {
       id: '/spending'
       path: '/spending'
@@ -552,6 +592,7 @@ const rootRouteChildren: RootRouteChildren = {
   InsightsRoute: InsightsRoute,
   LoginRoute: LoginRoute,
   NotificationsRoute: NotificationsRoute,
+  PaymentsRoute: PaymentsRoute,
   ProfileRoute: ProfileRoute,
   RecommendationsRoute: RecommendationsRoute,
   ReportsRoute: ReportsRoute,
@@ -559,6 +600,7 @@ const rootRouteChildren: RootRouteChildren = {
   SearchRoute: SearchRoute,
   SettingsRoute: SettingsRoute,
   SetupRoute: SetupRoute,
+  SmartWorkflowsRoute: SmartWorkflowsRoute,
   SpendingRoute: SpendingRoute,
   TransactionsRoute: TransactionsRoute,
 }

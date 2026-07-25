@@ -76,7 +76,7 @@ function LandingPage() {
               See what's inside
             </a>
           </div>
-          <p className="mt-4 text-xs text-muted-foreground">No credit card · Demo data preloaded · Sign in with any email</p>
+          <p className="mt-4 text-xs text-muted-foreground">Live Open Banking data · Sign in with your bank ID · Autofill for the sandbox account</p>
         </div>
 
         {/* Preview card */}
