@@ -93,7 +93,7 @@ const NAV: NavGroup[] = [
     label: "Smart Workflows",
     icon: Workflow,
     items: [
-      { to: "/automation", label: "Automation" },
+      { to: "/smart-workflows", label: "Automation" },
       { to: "/rules", label: "Rules" },
     ],
   },

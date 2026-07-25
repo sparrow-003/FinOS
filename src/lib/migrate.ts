@@ -4,6 +4,8 @@ export const MIGRATION_FILES = [
   "20260725000001_create_linked_accounts.sql",
   "20260725000002_create_account_tables.sql",
   "20260725000003_create_feature_tables.sql",
+  "20260725000004_create_user_settings.sql",
+  "20260725000005_automation_config.sql",
 ];
 
 import { join } from "node:path";

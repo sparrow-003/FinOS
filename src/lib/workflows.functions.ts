@@ -116,23 +116,40 @@ export const runWorkflow = createServerFn({ method: "POST" })
     };
   });
 
-/** Pulls the live data the engine evaluates against. */
+/**
+ * Pulls the live data the engine evaluates against.
+ *
+ * Transactions and accounts come from the same snapshot the rest of the app
+ * reads — it already merges the OBIE bank feed with manual payments, resolves
+ * the debit/credit sign and attaches risk scores. Querying the raw tables here
+ * would mean re-deriving all of that, and getting it subtly different.
+ */
 async function buildContext(supabase: any, userId: string | null): Promise<AutomationContext> {
+  const { getBankSnapshot } = await import("./live.functions");
+  const snap: any = await getBankSnapshot().catch(() => ({ ok: false }));
+
   const scope = (q: any) => (userId ? q.eq("user_id", userId) : q);
-  const [txs, accounts, budgets, goals] = await Promise.all([
-    scope(supabase.from("transactions").select("*").order("date", { ascending: false }).limit(500)).then((r: any) => r.data ?? []).catch(() => []),
-    scope(supabase.from("accounts").select("*")).then((r: any) => r.data ?? []).catch(() => []),
+  const [budgets, goals] = await Promise.all([
     scope(supabase.from("budgets").select("category, monthly")).then((r: any) => r.data ?? []).catch(() => []),
     scope(supabase.from("savings_goals").select("id, name, saved, target")).then((r: any) => r.data ?? []).catch(() => []),
   ]);
+
   return {
-    transactions: txs.map((t: any) => ({
-      id: t.id, date: t.date ?? t.booking_date ?? new Date().toISOString(),
-      merchant: t.merchant ?? t.description ?? "", amount: Number(t.amount ?? 0),
-      category: t.category ?? "", risk: Number(t.risk ?? 0),
-      accountId: t.account_id, isSubscription: !!t.is_subscription,
-    })),
-    accounts: accounts.map((a: any) => ({ id: a.id, name: a.name ?? "", type: a.type ?? "", balance: Number(a.balance ?? 0) })),
+    transactions: snap.ok
+      ? (snap.transactions ?? []).map((t: any) => ({
+          id: t.id,
+          date: t.date ?? new Date().toISOString(),
+          merchant: t.merchant ?? "",
+          amount: Number(t.amount ?? 0),
+          category: t.category ?? "",
+          risk: Number(t.risk ?? 0),
+          accountId: t.accountId,
+          isSubscription: !!t.isSubscription,
+        }))
+      : [],
+    accounts: snap.ok
+      ? (snap.accounts ?? []).map((a: any) => ({ id: a.id, name: a.name ?? "", type: a.type ?? "", balance: Number(a.balance ?? 0) }))
+      : [],
     budgets: budgets.map((b: any) => ({ category: b.category, monthly: Number(b.monthly ?? 0) })),
     goals: goals.map((g: any) => ({ id: g.id, name: g.name, saved: Number(g.saved ?? 0), target: Number(g.target ?? 0) })),
     now: new Date(),

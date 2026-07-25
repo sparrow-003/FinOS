@@ -126,42 +126,6 @@ type ExecutionLog = {
   result: string;
 };
 
-const TRIGGER_OPTIONS = [
-  "Salary credited to checking",
-  "Checking balance < $200",
-  "Any purchase completed",
-  "Bill due within 3 days",
-  "Every Sunday 8:00 AM",
-  "Category spending exceeds 80% of budget",
-  "Single transaction > $5,000",
-  "Monthly",
-  "Transaction categorized as [category]",
-  "Account balance drops by 20%",
-  "New recurring charge detected",
-  "Credit utilization > 30%",
-  "When spending in [merchant] > $[amount]",
-  "When total monthly spending > $[amount]",
-  "When savings goal reaches 90%",
-];
-
-const ACTION_OPTIONS = [
-  "Move 20% to savings and 5% to investment",
-  "Pause all non-essential spending and notify me",
-  "Round up to nearest dollar and save the difference",
-  "Schedule payment from checking account",
-  "Send spending summary and category breakdown",
-  "Send alert with remaining budget and top merchants",
-  "Flag for review and require confirmation",
-  "List all active subscriptions and total monthly cost",
-  "Categorize transaction as [category]",
-  "Transfer $[amount] to [account]",
-  "Notify me via email and push",
-  "Block transaction and alert security",
-  "Create budget alert for [category]",
-  "Auto-invest $[amount] in [portfolio]",
-  "Log to audit trail and continue",
-];
-
 function SmartWorkflowsPage() {
   const { data: workflows = [] } = useRemoteWorkflows();
   const createWorkflow = useCreateWorkflow();

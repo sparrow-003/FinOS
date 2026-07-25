@@ -116,6 +116,8 @@ function describeTool(name: string): string {
     forget: "Clearing memory",
     getMemory: "Recalling what I know about you",
     navigate: "Opening the page",
+    getAutomationCatalog: "Checking what automations can do",
+    previewRule: "Testing that rule against your transactions",
   };
   if (known[name]) return known[name];
   return name.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase()).trim() + "\u2026";
