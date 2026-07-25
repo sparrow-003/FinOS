@@ -1,244 +1,275 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
 import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
-import {
-  ArrowUpRight,
-  Sparkles,
-  Shield,
-  TrendingUp,
-  Wallet,
-  Activity,
-  ArrowRight,
+  Wallet, TrendingUp, TrendingDown, PiggyBank, CreditCard, Landmark,
+  ArrowUpRight, ArrowDownRight, Calendar, Shield, Sparkles,
 } from "lucide-react";
-import { AnimatedNumber, RiskBadge, SectionHeading, StatCard } from "@/components/finos-ui";
+import { AreaChart, Area, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid, PieChart, Pie, Cell } from "recharts";
 import {
-  ACCOUNTS,
-  currency,
-  flaggedTransactions,
-  forecast,
-  healthScore,
-  monthlyBurn,
-  monthlyRevenue,
-  runwayMonths,
-  SCENARIOS,
-  spendByCategory,
-  totalLiquidity,
+  ACCOUNTS, TRANSACTIONS, BILLS, GOALS, NOTIFICATIONS,
+  totalLiquidity, totalDebt, totalInvestments, netWorth,
+  monthlyIncome, monthlyExpenses, monthlySavings, healthScore,
+  cashflowForecast, spendByCategory, currency, categoryColor,
 } from "@/lib/finos-data";
+import { AnimatedNumber, StatCard, SectionHeading } from "@/components/finos-ui";
 
 export const Route = createFileRoute("/dashboard")({
-  head: () => ({
-    meta: [
-      { title: "Command — SOICA finOS" },
-      { name: "description", content: "Real-time financial command center: liquidity, runway, health score, and scenario projections." },
-    ],
-  }),
+  head: () => ({ meta: [
+    { title: "Dashboard · SOICA finOS" },
+    { name: "description", content: "Your unified financial life at a glance." },
+    { property: "og:title", content: "Dashboard · SOICA finOS" },
+    { property: "og:description", content: "Balances, cash flow, bills, goals, and AI insights in one view." },
+  ]}),
   component: Dashboard,
 });
 
 function Dashboard() {
-  const [scenarios, setScenarios] = useState<Set<string>>(new Set());
-  const adjustment = useMemo(
-    () => SCENARIOS.filter((s) => scenarios.has(s.id)).reduce((sum, s) => sum + s.monthlyDelta, 0),
-    [scenarios],
-  );
-  const runway = runwayMonths(adjustment);
-  const data = forecast(adjustment);
-  const health = healthScore();
-  const flagged = flaggedTransactions().slice(0, 4);
-  const catSpend = spendByCategory().slice(0, 5);
-  const maxCat = Math.max(...catSpend.map((c) => c.amount));
-
-  const toggle = (id: string) => setScenarios((prev) => {
-    const next = new Set(prev);
-    if (next.has(id)) next.delete(id); else next.add(id);
-    return next;
-  });
+  const cats = spendByCategory().slice(0, 6);
+  const forecastData = cashflowForecast();
+  const cc = ACCOUNTS.filter(a => a.type === "credit");
+  const loans = ACCOUNTS.filter(a => a.type === "loan");
+  const invest = ACCOUNTS.filter(a => a.type === "investment");
+  const upcoming = BILLS.slice(0, 4);
+  const recentTx = TRANSACTIONS.slice(0, 6);
+  const score = healthScore();
 
   return (
-    <div className="p-4 sm:p-8 max-w-[1400px] mx-auto space-y-8">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
       <SectionHeading
-        eyebrow="Command · Live"
-        title="Good morning. Here's what changed."
-        description="Balances, burn, and risk across every connected account — recomputed the moment new data lands."
-        right={
-          <div className="hidden sm:flex items-center gap-2 text-xs text-muted-foreground">
-            <span className="size-2 rounded-full bg-primary animate-pulse" /> Synced 2m ago
-          </div>
-        }
+        eyebrow="Command Center"
+        title="Good afternoon 👋"
+        description="Every account, bill, and goal — one live view. AI is watching the details."
       />
 
       {/* KPI grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <StatCard
-          label="Total Liquidity"
-          value={<AnimatedNumber value={totalLiquidity()} format={(n) => currency(n)} />}
-          sub={`Across ${ACCOUNTS.length} accounts`}
-          icon={<Wallet className="size-4" />}
-          tone="primary"
-          bar={0.68}
-        />
-        <StatCard
-          label="Runway"
-          value={<><AnimatedNumber value={runway} format={(n) => n.toFixed(1)} /> mo</>}
-          sub={adjustment !== 0 ? `${adjustment > 0 ? "+" : ""}${currency(adjustment)}/mo applied` : "Baseline scenario"}
-          icon={<TrendingUp className="size-4" />}
-          tone="success"
-          bar={Math.min(1, runway / 24)}
-        />
-        <StatCard
-          label="Health Score"
-          value={<AnimatedNumber value={health} format={(n) => Math.round(n).toString()} />}
-          sub="Excellent · top decile"
-          icon={<Activity className="size-4" />}
-          tone="accent"
-          bar={health / 100}
-        />
-        <StatCard
-          label="Flagged Today"
-          value={<AnimatedNumber value={flaggedTransactions().length} format={(n) => Math.round(n).toString()} />}
-          sub="ScamShield review queue"
-          icon={<Shield className="size-4" />}
-          tone="muted"
-        />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard label="Net Worth" tone="primary" icon={<Wallet className="size-5" />}
+          value={<AnimatedNumber value={netWorth()} format={n => currency(n, { compact: true })} />}
+          sub="Assets − liabilities across all accounts" />
+        <StatCard label="Available Cash" tone="success" icon={<PiggyBank className="size-5" />}
+          value={<AnimatedNumber value={totalLiquidity()} format={n => currency(n, { compact: true })} />}
+          sub="Checking + savings" />
+        <StatCard label="Monthly Income" tone="accent" icon={<TrendingUp className="size-5" />}
+          value={<AnimatedNumber value={monthlyIncome()} format={n => currency(n, { compact: true })} />}
+          sub="Salary + freelance" />
+        <StatCard label="Monthly Expenses" tone="muted" icon={<TrendingDown className="size-5" />}
+          value={<AnimatedNumber value={monthlyExpenses()} format={n => currency(n, { compact: true })} />}
+          sub={`Savings: ${currency(monthlySavings(), { compact: true })}/mo`} />
       </div>
 
-      {/* Forecast + Scenarios */}
-      <div className="grid lg:grid-cols-3 gap-4">
-        <div className="lg:col-span-2 p-5 bg-card border border-border rounded-xl shadow-card">
-          <div className="flex items-center justify-between mb-4">
+      <div className="grid lg:grid-cols-3 gap-6">
+        {/* Cashflow forecast */}
+        <div className="lg:col-span-2 p-6 bg-card border border-border rounded-xl shadow-card">
+          <div className="flex items-start justify-between mb-4">
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-widest text-primary">Cashflow Forecast</p>
-              <h3 className="mt-1 font-display font-bold text-lg">Next 6 months</h3>
+              <p className="text-xs font-semibold uppercase tracking-widest text-primary mb-1">AI Cash Flow Forecast</p>
+              <h2 className="text-lg font-bold font-display">Next 6 months</h2>
             </div>
-            <div className="text-xs text-muted-foreground">Burn: {currency(monthlyBurn())}/mo · Rev: {currency(monthlyRevenue())}/mo</div>
+            <Link to="/cashflow" className="text-xs text-primary hover:underline">Open →</Link>
           </div>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={data}>
+              <AreaChart data={forecastData}>
                 <defs>
-                  <linearGradient id="g1" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="hsl(199 100% 40%)" stopOpacity={0.4} />
-                    <stop offset="100%" stopColor="hsl(199 100% 40%)" stopOpacity={0} />
-                  </linearGradient>
-                  <linearGradient id="g2" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="hsl(36 100% 57%)" stopOpacity={0.35} />
-                    <stop offset="100%" stopColor="hsl(36 100% 57%)" stopOpacity={0} />
+                  <linearGradient id="dashArea" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="hsl(var(--primary))" stopOpacity={0.4} />
+                    <stop offset="100%" stopColor="hsl(var(--primary))" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                 <XAxis dataKey="m" stroke="hsl(var(--muted-foreground))" fontSize={11} />
-                <YAxis stroke="hsl(var(--muted-foreground))" fontSize={11} tickFormatter={(v) => `$${v}k`} />
-                <Tooltip
-                  contentStyle={{ borderRadius: 12, border: "1px solid hsl(var(--border))", background: "hsl(var(--card))" }}
-                  formatter={(v: number) => [`$${v}k`, ""]}
-                />
-                <Area type="monotone" dataKey="actual" stroke="hsl(199 100% 40%)" fill="url(#g1)" strokeWidth={2} />
-                <Area type="monotone" dataKey="projected" stroke="hsl(36 100% 57%)" fill="url(#g2)" strokeWidth={2} strokeDasharray="4 4" />
+                <YAxis stroke="hsl(var(--muted-foreground))" fontSize={11} tickFormatter={n => `$${(n/1000).toFixed(0)}k`} />
+                <Tooltip contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 8, fontSize: 12 }} formatter={(v: any) => currency(v as number, { compact: true })} />
+                <Area type="monotone" dataKey="actual" stroke="hsl(var(--primary))" strokeWidth={2} fill="url(#dashArea)" />
+                <Area type="monotone" dataKey="projected" stroke="hsl(var(--accent))" strokeWidth={2} strokeDasharray="4 4" fill="url(#dashArea)" fillOpacity={0.3} />
               </AreaChart>
             </ResponsiveContainer>
           </div>
         </div>
 
-        <div className="p-5 bg-card border border-border rounded-xl shadow-card">
-          <p className="text-[11px] font-semibold uppercase tracking-widest text-primary">What-if</p>
-          <h3 className="mt-1 font-display font-bold text-lg">Try a scenario</h3>
-          <p className="text-xs text-muted-foreground mt-1">Tap to stack — runway updates live.</p>
-          <div className="mt-4 space-y-2">
-            {SCENARIOS.map((s) => {
-              const on = scenarios.has(s.id);
-              return (
-                <button
-                  key={s.id}
-                  onClick={() => toggle(s.id)}
-                  className={
-                    "w-full text-left p-3 rounded-lg border transition-all " +
-                    (on ? "border-primary bg-primary/5 shadow-glow" : "border-border hover:border-primary/40 hover:bg-muted/40")
-                  }
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold truncate">{s.label}</span>
-                    <span className={"text-xs font-mono tabular-nums " + (s.monthlyDelta > 0 ? "text-primary" : "text-destructive")}>
-                      {s.monthlyDelta > 0 ? "+" : ""}{currency(s.monthlyDelta)}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
+        {/* Health score */}
+        <div className="p-6 bg-card border border-border rounded-xl shadow-card">
+          <div className="flex items-start justify-between mb-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-widest text-primary mb-1">Financial Health</p>
+              <h2 className="text-lg font-bold font-display">Your score</h2>
+            </div>
+            <Link to="/health" className="text-xs text-primary hover:underline">Details →</Link>
           </div>
-          <Link to="/twin" className="mt-4 inline-flex items-center gap-1 text-xs text-primary font-semibold hover:underline">
-            Open Financial Twin <ArrowRight className="size-3" />
-          </Link>
+          <div className="relative grid place-items-center py-4">
+            <svg viewBox="0 0 120 120" className="size-40 -rotate-90">
+              <circle cx="60" cy="60" r="52" stroke="hsl(var(--muted))" strokeWidth="10" fill="none" />
+              <circle cx="60" cy="60" r="52" stroke="hsl(var(--primary))" strokeWidth="10" fill="none"
+                strokeLinecap="round" strokeDasharray={`${(score / 100) * 326.7} 326.7`} />
+            </svg>
+            <div className="absolute inset-0 grid place-items-center">
+              <div className="text-center">
+                <div className="text-4xl font-bold font-display tabular-nums">{score}</div>
+                <div className="text-[10px] uppercase tracking-widest text-muted-foreground">/ 100</div>
+              </div>
+            </div>
+          </div>
+          <div className="mt-4 space-y-1.5 text-xs">
+            <Row label="Savings rate" value="Good" tone="success" />
+            <Row label="Debt ratio" value="Fair" tone="warn" />
+            <Row label="Emergency fund" value="Strong" tone="success" />
+          </div>
         </div>
       </div>
 
-      {/* Bottom row */}
-      <div className="grid lg:grid-cols-2 gap-4">
-        <div className="p-5 bg-card border border-border rounded-xl shadow-card">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-widest text-primary">ScamShield</p>
-              <h3 className="mt-1 font-display font-bold text-lg">Latest flagged transactions</h3>
+      {/* Row: cards, loans, investments */}
+      <div className="grid md:grid-cols-3 gap-4">
+        <MiniCard title="Credit Cards" icon={<CreditCard className="size-4" />} link="/accounts">
+          {cc.map(c => (
+            <div key={c.id} className="flex items-center justify-between text-xs py-1.5">
+              <div>
+                <div className="font-medium">{c.bank} · {c.name}</div>
+                <div className="text-muted-foreground">•••• {c.last4}</div>
+              </div>
+              <div className="text-right">
+                <div className="font-semibold text-destructive">{currency(c.balance)}</div>
+                <div className="text-[10px] text-muted-foreground">/ {currency(c.limit ?? 0, { compact: true })}</div>
+              </div>
             </div>
-            <Link to="/shield" className="text-xs text-primary font-semibold hover:underline inline-flex items-center gap-1">
-              View all <ArrowUpRight className="size-3" />
-            </Link>
+          ))}
+        </MiniCard>
+        <MiniCard title="Loans" icon={<Landmark className="size-4" />} link="/accounts">
+          {loans.map(l => (
+            <div key={l.id} className="flex items-center justify-between text-xs py-1.5">
+              <div>
+                <div className="font-medium">{l.bank} · {l.name}</div>
+                <div className="text-muted-foreground">{l.apr}% APR</div>
+              </div>
+              <div className="font-semibold text-destructive">{currency(l.balance)}</div>
+            </div>
+          ))}
+          <div className="mt-3 pt-3 border-t border-border text-xs text-muted-foreground">
+            Total debt: <span className="font-semibold text-foreground">{currency(totalDebt(), { compact: true })}</span>
           </div>
-          <ul className="divide-y divide-border">
-            {flagged.map((t) => (
-              <li key={t.id} className="py-3 flex items-center gap-3">
-                <div className="size-9 rounded-lg bg-muted grid place-items-center shrink-0">
-                  <Shield className="size-4 text-muted-foreground" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-semibold truncate">{t.merchant}</p>
-                  <p className="text-xs text-muted-foreground truncate">{t.reasons[0]}</p>
-                </div>
-                <div className="text-right shrink-0">
-                  <div className="text-sm font-mono font-semibold tabular-nums">{currency(t.amount)}</div>
-                  <div className="mt-0.5"><RiskBadge risk={t.risk} /></div>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </div>
+        </MiniCard>
+        <MiniCard title="Investments" icon={<TrendingUp className="size-4" />} link="/accounts">
+          {invest.map(i => (
+            <div key={i.id} className="flex items-center justify-between text-xs py-1.5">
+              <div>
+                <div className="font-medium">{i.bank}</div>
+                <div className="text-muted-foreground">{i.name}</div>
+              </div>
+              <div className="text-right">
+                <div className="font-semibold text-primary">{currency(i.balance, { compact: true })}</div>
+                <div className="text-[10px] text-success">+2.4% MTD</div>
+              </div>
+            </div>
+          ))}
+          <div className="mt-3 pt-3 border-t border-border text-xs text-muted-foreground">
+            Total invested: <span className="font-semibold text-foreground">{currency(totalInvestments(), { compact: true })}</span>
+          </div>
+        </MiniCard>
+      </div>
 
-        <div className="p-5 bg-card border border-border rounded-xl shadow-card">
+      {/* Row: recent tx + upcoming bills + goals */}
+      <div className="grid lg:grid-cols-3 gap-6">
+        <div className="lg:col-span-2 p-6 bg-card border border-border rounded-xl shadow-card">
           <div className="flex items-center justify-between mb-4">
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-widest text-primary">Spend</p>
-              <h3 className="mt-1 font-display font-bold text-lg">By category</h3>
-            </div>
-            <Link to="/insights" className="text-xs text-primary font-semibold hover:underline inline-flex items-center gap-1">
-              Insights <ArrowUpRight className="size-3" />
-            </Link>
+            <h2 className="text-lg font-bold font-display">Recent transactions</h2>
+            <Link to="/transactions" className="text-xs text-primary hover:underline">See all →</Link>
           </div>
-          <div className="space-y-3">
-            {catSpend.map((c) => (
-              <div key={c.category}>
-                <div className="flex justify-between text-xs mb-1.5">
-                  <span className="font-semibold capitalize">{c.category}</span>
-                  <span className="text-muted-foreground font-mono tabular-nums">{currency(c.amount)}</span>
+          <div className="divide-y divide-border">
+            {recentTx.map(t => (
+              <div key={t.id} className="py-2.5 flex items-center gap-3">
+                <div className="size-9 rounded-lg grid place-items-center text-xs font-bold" style={{ background: `${categoryColor(t.category)}20`, color: categoryColor(t.category) }}>
+                  {t.merchant.slice(0, 2).toUpperCase()}
                 </div>
-                <div className="h-2 rounded-full bg-muted overflow-hidden">
-                  <div className="h-full gradient-primary rounded-full transition-all duration-700" style={{ width: `${(c.amount / maxCat) * 100}%` }} />
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-medium truncate">{t.merchant}</div>
+                  <div className="text-xs text-muted-foreground capitalize">{t.category} · {new Date(t.date).toLocaleDateString()}</div>
+                </div>
+                <div className={"text-sm font-semibold tabular-nums " + (t.amount > 0 ? "text-success" : "")}>
+                  {t.amount > 0 ? <ArrowUpRight className="inline size-3" /> : <ArrowDownRight className="inline size-3" />}
+                  {currency(t.amount)}
                 </div>
               </div>
             ))}
           </div>
-          <div className="mt-4 p-3 rounded-lg bg-primary/5 border border-primary/20 flex items-start gap-2">
-            <Sparkles className="size-4 text-primary shrink-0 mt-0.5" />
-            <p className="text-xs text-foreground">SaaS is 34% higher than last month — Copilot suggests reviewing duplicate Datadog subscription.</p>
+        </div>
+
+        <div className="space-y-6">
+          <div className="p-6 bg-card border border-border rounded-xl shadow-card">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-sm font-bold font-display flex items-center gap-2"><Calendar className="size-4 text-primary" /> Upcoming bills</h2>
+            </div>
+            <div className="space-y-2">
+              {upcoming.map(b => (
+                <div key={b.id} className="flex items-center justify-between text-xs">
+                  <div>
+                    <div className="font-medium">{b.name}</div>
+                    <div className="text-muted-foreground">{new Date(b.dueDate).toLocaleDateString()}{b.autopay && " · auto"}</div>
+                  </div>
+                  <div className="font-semibold tabular-nums">{currency(b.amount)}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="p-6 bg-card border border-border rounded-xl shadow-card">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-sm font-bold font-display flex items-center gap-2"><Sparkles className="size-4 text-accent" /> Savings goals</h2>
+              <Link to="/goals" className="text-xs text-primary hover:underline">Open →</Link>
+            </div>
+            <div className="space-y-3">
+              {GOALS.slice(0, 3).map(g => {
+                const pct = Math.round((g.saved / g.target) * 100);
+                return (
+                  <div key={g.id}>
+                    <div className="flex items-center justify-between text-xs mb-1">
+                      <div className="font-medium">{g.emoji} {g.name}</div>
+                      <div className="text-muted-foreground tabular-nums">{pct}%</div>
+                    </div>
+                    <div className="h-1.5 bg-muted rounded-full overflow-hidden">
+                      <div className="h-full gradient-primary" style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>
+
+      {/* AI insight banner */}
+      <div className="p-6 rounded-2xl bg-gradient-to-br from-primary/10 via-accent/5 to-transparent border border-primary/20">
+        <div className="flex items-start gap-4">
+          <div className="size-10 rounded-xl gradient-primary grid place-items-center shrink-0"><Sparkles className="size-5 text-primary-foreground" /></div>
+          <div className="flex-1">
+            <p className="text-xs font-semibold uppercase tracking-widest text-primary mb-1">AI Insight</p>
+            <p className="text-sm">You spend approximately <span className="font-bold">{currency(cats.find(c => c.category === "dining")?.amount ?? 380)}</span> per month on dining. Cooking at home 2 extra days each week could save around <span className="font-bold text-primary">$80/mo</span>.</p>
+            <div className="mt-3 flex gap-2">
+              <Link to="/assistant" className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:opacity-90">Ask the assistant</Link>
+              <Link to="/recommendations" className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border text-xs font-semibold hover:bg-muted">See recommendations</Link>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Row({ label, value, tone }: { label: string; value: string; tone: "success" | "warn" | "danger" }) {
+  const c = tone === "success" ? "text-success" : tone === "warn" ? "text-accent-foreground" : "text-destructive";
+  return (
+    <div className="flex items-center justify-between">
+      <span className="text-muted-foreground">{label}</span>
+      <span className={"font-semibold " + c}>{value}</span>
+    </div>
+  );
+}
+
+function MiniCard({ title, icon, link, children }: { title: string; icon: React.ReactNode; link: string; children: React.ReactNode }) {
+  return (
+    <div className="p-5 bg-card border border-border rounded-xl shadow-card">
+      <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center gap-2 text-sm font-bold font-display">{icon}{title}</div>
+        <Link to={link} className="text-xs text-primary hover:underline">Open</Link>
+      </div>
+      <div>{children}</div>
     </div>
   );
 }
