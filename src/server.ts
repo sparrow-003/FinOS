@@ -1,21 +1,25 @@
+import "./env";
+
 import express from "express";
 import cors from "cors";
-import dotenv from "dotenv";
+import cookieParser from "cookie-parser";
 
 import bankRoutes from "./routes/bankroutes";
+import authRoutes from "./routes/authroutes";
+import { requireAuth } from "./middleware/auth";
+import { FRONTEND_ORIGIN } from "./config/authConfig";
 
-dotenv.config();
+const app = express();
 
-const app=express();
-
-app.use(cors());
-
+app.use(cors({ origin: FRONTEND_ORIGIN, credentials: true }));
+app.use(cookieParser());
 app.use(express.json());
 
-app.use("/api",bankRoutes);
+app.use("/auth", authRoutes);
+app.use("/api", requireAuth, bankRoutes);
 
-app.listen(5000,()=>{
+const PORT = Number(process.env.PORT) || 5000;
 
-console.log("Server Running");
-
+app.listen(PORT, () => {
+  console.log(`Server running on port ${PORT}`);
 });
