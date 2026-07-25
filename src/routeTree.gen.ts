@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as WorkflowsRouteImport } from './routes/workflows'
 import { Route as TwinRouteImport } from './routes/twin'
 import { Route as ShieldRouteImport } from './routes/shield'
+import { Route as LoginRouteImport } from './routes/login'
 import { Route as CopilotRouteImport } from './routes/copilot'
 import { Route as AccountsRouteImport } from './routes/accounts'
 import { Route as IndexRouteImport } from './routes/index'
@@ -29,6 +30,11 @@ const TwinRoute = TwinRouteImport.update({
 const ShieldRoute = ShieldRouteImport.update({
   id: '/shield',
   path: '/shield',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CopilotRoute = CopilotRouteImport.update({
@@ -51,6 +57,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/accounts': typeof AccountsRoute
   '/copilot': typeof CopilotRoute
+  '/login': typeof LoginRoute
   '/shield': typeof ShieldRoute
   '/twin': typeof TwinRoute
   '/workflows': typeof WorkflowsRoute
@@ -59,6 +66,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/accounts': typeof AccountsRoute
   '/copilot': typeof CopilotRoute
+  '/login': typeof LoginRoute
   '/shield': typeof ShieldRoute
   '/twin': typeof TwinRoute
   '/workflows': typeof WorkflowsRoute
@@ -68,20 +76,36 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/accounts': typeof AccountsRoute
   '/copilot': typeof CopilotRoute
+  '/login': typeof LoginRoute
   '/shield': typeof ShieldRoute
   '/twin': typeof TwinRoute
   '/workflows': typeof WorkflowsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/accounts' | '/copilot' | '/shield' | '/twin' | '/workflows'
+  fullPaths:
+    | '/'
+    | '/accounts'
+    | '/copilot'
+    | '/login'
+    | '/shield'
+    | '/twin'
+    | '/workflows'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/accounts' | '/copilot' | '/shield' | '/twin' | '/workflows'
+  to:
+    | '/'
+    | '/accounts'
+    | '/copilot'
+    | '/login'
+    | '/shield'
+    | '/twin'
+    | '/workflows'
   id:
     | '__root__'
     | '/'
     | '/accounts'
     | '/copilot'
+    | '/login'
     | '/shield'
     | '/twin'
     | '/workflows'
@@ -91,6 +115,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AccountsRoute: typeof AccountsRoute
   CopilotRoute: typeof CopilotRoute
+  LoginRoute: typeof LoginRoute
   ShieldRoute: typeof ShieldRoute
   TwinRoute: typeof TwinRoute
   WorkflowsRoute: typeof WorkflowsRoute
@@ -117,6 +142,13 @@ declare module '@tanstack/react-router' {
       path: '/shield'
       fullPath: '/shield'
       preLoaderRoute: typeof ShieldRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/copilot': {
@@ -147,6 +179,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AccountsRoute: AccountsRoute,
   CopilotRoute: CopilotRoute,
+  LoginRoute: LoginRoute,
   ShieldRoute: ShieldRoute,
   TwinRoute: TwinRoute,
   WorkflowsRoute: WorkflowsRoute,
