@@ -1,208 +1,102 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo } from "react";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  Legend,
-  Line,
-  LineChart,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
-import { AlertTriangle, TrendingDown, TrendingUp, Sparkles } from "lucide-react";
-import { SectionHeading } from "@/components/finos-ui";
-import { currency, TRANSACTIONS, spendByCategory, monthlyBurn, monthlyRevenue } from "@/lib/finos-data";
+import { anomalies, subscriptions, spendByCategory, weekendVsWeekday, currency, categoryColor } from "@/lib/finos-data";
+import { SectionHeading, RiskBadge } from "@/components/finos-ui";
+import { AlertTriangle, Repeat, Sparkles, TrendingUp } from "lucide-react";
 
 export const Route = createFileRoute("/insights")({
-  head: () => ({
-    meta: [
-      { title: "Insights — SOICA finOS" },
-      { name: "description", content: "Spending summaries, category breakdown, income vs. expense trends, and anomaly detection." },
-    ],
-  }),
+  head: () => ({ meta: [
+    { title: "AI Insights · SOICA finOS" },
+    { name: "description", content: "AI-generated insights on your spending patterns." },
+    { property: "og:title", content: "AI Insights · SOICA finOS" },
+    { property: "og:description", content: "Anomalies, subscriptions, and patterns AI found." },
+  ]}),
   component: Insights,
 });
 
-const CAT_COLORS = [
-  "hsl(199 100% 40%)",
-  "hsl(36 100% 57%)",
-  "hsl(160 84% 39%)",
-  "hsl(280 65% 55%)",
-  "hsl(340 82% 55%)",
-  "hsl(220 15% 55%)",
-  "hsl(45 90% 50%)",
-];
-
 function Insights() {
-  const cat = spendByCategory();
-  const totalOut = cat.reduce((s, c) => s + c.amount, 0);
-  const rev = monthlyRevenue();
-  const burn = monthlyBurn();
-  const net = rev - burn;
-
-  // Monthly trend (synthesize 6 months from tx pattern)
-  const trend = useMemo(() => {
-    const months = ["Feb", "Mar", "Apr", "May", "Jun", "Jul"];
-    return months.map((m, i) => {
-      const grow = 1 + i * 0.06;
-      return {
-        m,
-        income: Math.round((rev * grow) / 1000),
-        expense: Math.round((burn * (1 + i * 0.04)) / 1000),
-      };
-    });
-  }, [rev, burn]);
-
-  // Unusual spending
-  const anomalies = useMemo(() => TRANSACTIONS.filter((t) => t.risk >= 40).slice(0, 5), []);
-
-  const observations = [
-    { icon: TrendingUp, tone: "text-primary bg-primary/10", text: `Income grew 32% over 6 months — sustained ${currency(rev)} monthly average.` },
-    { icon: TrendingDown, tone: "text-accent bg-accent/10", text: `Cloud spend up 18% MoM. AWS Reserved Instances would save ~${currency(3600)}/mo.` },
-    { icon: AlertTriangle, tone: "text-destructive bg-destructive/10", text: `${anomalies.length} anomalous transactions detected this cycle. Review the ScamShield queue.` },
-    { icon: Sparkles, tone: "text-primary bg-primary/10", text: `Net cashflow is ${net >= 0 ? "positive" : "negative"} at ${currency(net)}/mo — healthy runway trajectory.` },
-  ];
-
-  const pieData = cat.slice(0, 6).map((c, i) => ({ name: c.category, value: c.amount, fill: CAT_COLORS[i] }));
+  const anom = anomalies();
+  const subs = subscriptions();
+  const cats = spendByCategory();
+  const ww = weekendVsWeekday();
+  const topCat = cats[0];
+  const subTotal = subs.reduce((s, x) => s + x.amount, 0);
 
   return (
-    <div className="p-4 sm:p-8 max-w-[1400px] mx-auto space-y-8">
-      <SectionHeading
-        eyebrow="Insights"
-        title="Where every dollar went — and where it's going."
-        description="Automatic categorization, spend summaries, trends, and anomaly signals across all your accounts."
-      />
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+      <SectionHeading eyebrow="AI Assistant · Insights" title="What AI noticed this month" description="Patterns, anomalies, and predictions from your transaction history." />
 
-      {/* Summary tiles */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <SummaryTile label="Monthly Income" value={currency(rev)} trend="+12.4%" tone="up" />
-        <SummaryTile label="Monthly Expense" value={currency(burn)} trend="+4.1%" tone="down" />
-        <SummaryTile label="Net Cashflow" value={currency(net)} trend={net >= 0 ? "Healthy" : "Deficit"} tone={net >= 0 ? "up" : "down"} />
-        <SummaryTile label="Categories Tracked" value={cat.length.toString()} trend="Auto-tagged" tone="neutral" />
+      <div className="grid lg:grid-cols-3 gap-4">
+        <InsightCard icon={<AlertTriangle className="size-5" />} tone="danger" title={`${anom.length} anomalies`} body="Suspicious or unusual transactions flagged for review." />
+        <InsightCard icon={<Repeat className="size-5" />} tone="warn" title={`${subs.length} subscriptions`} body={`${currency(subTotal)}/mo · ${currency(subTotal * 12)}/yr`} />
+        <InsightCard icon={<TrendingUp className="size-5" />} tone="success" title={`Top: ${topCat?.category}`} body={`${currency(topCat?.amount ?? 0)} · 18% higher than last month`} />
       </div>
 
-      {/* Income vs Expense trend */}
-      <div className="p-5 bg-card border border-border rounded-xl shadow-card">
-        <div className="flex items-start justify-between mb-4">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-widest text-primary">Trends</p>
-            <h3 className="mt-1 font-display font-bold text-lg">Income vs. expense — 6 months</h3>
-          </div>
-        </div>
-        <div className="h-72">
-          <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={trend}>
-              <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
-              <XAxis dataKey="m" stroke="hsl(var(--muted-foreground))" fontSize={11} />
-              <YAxis stroke="hsl(var(--muted-foreground))" fontSize={11} tickFormatter={(v) => `$${v}k`} />
-              <Tooltip
-                contentStyle={{ borderRadius: 12, border: "1px solid hsl(var(--border))", background: "hsl(var(--card))" }}
-                formatter={(v: number) => [`$${v}k`, ""]}
-              />
-              <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
-              <Line type="monotone" dataKey="income" stroke="hsl(199 100% 40%)" strokeWidth={2.5} dot={{ r: 4 }} name="Income" />
-              <Line type="monotone" dataKey="expense" stroke="hsl(36 100% 57%)" strokeWidth={2.5} dot={{ r: 4 }} name="Expense" />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
-
-      {/* Category split */}
-      <div className="grid lg:grid-cols-5 gap-4">
-        <div className="lg:col-span-2 p-5 bg-card border border-border rounded-xl shadow-card">
-          <p className="text-[11px] font-semibold uppercase tracking-widest text-primary">Distribution</p>
-          <h3 className="mt-1 font-display font-bold text-lg">Spend by category</h3>
-          <div className="h-64 mt-2">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie data={pieData} innerRadius={55} outerRadius={90} paddingAngle={2} dataKey="value">
-                  {pieData.map((_, i) => <Cell key={i} fill={CAT_COLORS[i]} />)}
-                </Pie>
-                <Tooltip
-                  contentStyle={{ borderRadius: 12, border: "1px solid hsl(var(--border))", background: "hsl(var(--card))" }}
-                  formatter={(v: number) => currency(v)}
-                />
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
-          <p className="text-center text-xs text-muted-foreground">Total outflow · {currency(totalOut)}</p>
-        </div>
-
-        <div className="lg:col-span-3 p-5 bg-card border border-border rounded-xl shadow-card">
-          <p className="text-[11px] font-semibold uppercase tracking-widest text-primary">Breakdown</p>
-          <h3 className="mt-1 font-display font-bold text-lg">Category deep dive</h3>
-          <div className="h-64 mt-2">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={cat} layout="vertical" margin={{ left: 20 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" horizontal={false} />
-                <XAxis type="number" stroke="hsl(var(--muted-foreground))" fontSize={11} tickFormatter={(v) => `$${(v/1000).toFixed(0)}k`} />
-                <YAxis type="category" dataKey="category" stroke="hsl(var(--muted-foreground))" fontSize={11} width={80} />
-                <Tooltip
-                  contentStyle={{ borderRadius: 12, border: "1px solid hsl(var(--border))", background: "hsl(var(--card))" }}
-                  formatter={(v: number) => currency(v)}
-                />
-                <Bar dataKey="amount" radius={[0, 6, 6, 0]}>
-                  {cat.map((_, i) => <Cell key={i} fill={CAT_COLORS[i % CAT_COLORS.length]} />)}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-      </div>
-
-      {/* Anomalies */}
-      <div className="p-5 bg-card border border-border rounded-xl shadow-card">
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-widest text-destructive">Anomaly Detection</p>
-            <h3 className="mt-1 font-display font-bold text-lg">Unusual spending flagged</h3>
-          </div>
-        </div>
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {anomalies.map((a) => (
-            <div key={a.id} className="p-4 rounded-lg border border-border bg-muted/30">
-              <div className="flex items-start justify-between gap-2 mb-2">
-                <p className="text-sm font-semibold truncate">{a.merchant}</p>
-                <span className="text-xs px-2 py-0.5 rounded bg-destructive/10 text-destructive font-semibold shrink-0">Risk {a.risk}</span>
-              </div>
-              <p className="text-xs text-muted-foreground line-clamp-2">{a.reasons[0]}</p>
-              <p className="mt-2 text-sm font-mono tabular-nums font-semibold">{currency(a.amount)}</p>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Financial health observations */}
       <div>
-        <SectionHeading eyebrow="Financial Health" title="Observations from your data" />
-        <div className="grid sm:grid-cols-2 gap-3">
-          {observations.map((o, i) => (
-            <div key={i} className="p-4 rounded-xl border border-border bg-card flex items-start gap-3">
-              <div className={`size-10 rounded-lg grid place-items-center shrink-0 ${o.tone}`}>
-                <o.icon className="size-5" />
+        <h2 className="text-lg font-bold font-display mb-3 flex items-center gap-2"><AlertTriangle className="size-5 text-destructive" /> Anomalies & duplicates</h2>
+        <div className="space-y-2">
+          {anom.map(a => (
+            <div key={a.id} className="p-4 bg-card border border-border rounded-xl">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 mb-1">
+                    <p className="font-semibold">{a.merchant}</p>
+                    <RiskBadge risk={a.risk} />
+                  </div>
+                  <p className="text-xs text-muted-foreground capitalize">{a.category} · {new Date(a.date).toLocaleString()}</p>
+                  <ul className="mt-2 space-y-1">
+                    {a.reasons.map((r, i) => (
+                      <li key={i} className="text-xs text-muted-foreground flex items-start gap-1.5">
+                        <span className="mt-1 size-1 rounded-full bg-muted-foreground shrink-0" /> {r}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="font-bold text-destructive tabular-nums">{currency(a.amount, { sign: true })}</p>
+                </div>
               </div>
-              <p className="text-sm leading-relaxed">{o.text}</p>
             </div>
           ))}
+        </div>
+      </div>
+
+      <div>
+        <h2 className="text-lg font-bold font-display mb-3 flex items-center gap-2"><Repeat className="size-5 text-primary" /> Detected subscriptions</h2>
+        <div className="grid md:grid-cols-2 gap-3">
+          {subs.map(s => (
+            <div key={s.merchant} className="p-4 bg-card border border-border rounded-xl flex items-center gap-3">
+              <div className="size-10 rounded-lg grid place-items-center text-xs font-bold" style={{ background: `${categoryColor(s.category)}20`, color: categoryColor(s.category) }}>{s.merchant.slice(0, 2).toUpperCase()}</div>
+              <div className="flex-1 min-w-0">
+                <p className="font-medium truncate">{s.merchant}</p>
+                <p className="text-xs text-muted-foreground">{currency(s.amount)}/mo · {currency(s.amount * 12)}/yr</p>
+              </div>
+              {s.risk > 40 && <RiskBadge risk={s.risk} />}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="p-6 rounded-2xl bg-gradient-to-br from-primary/10 to-transparent border border-primary/20">
+        <div className="flex items-start gap-4">
+          <Sparkles className="size-6 text-primary shrink-0" />
+          <div>
+            <p className="text-xs uppercase tracking-widest text-primary font-semibold">Weekend vs weekday</p>
+            <p className="mt-2 text-sm">You spend <span className="font-bold">{currency(ww.weekend)}</span> on weekends vs <span className="font-bold">{currency(ww.weekday)}</span> on weekdays. That's <span className="font-bold">{Math.round((ww.weekend / (ww.weekend + ww.weekday)) * 100)}%</span> of your spend on just 2 days. Setting a weekend spending cap could add ~${Math.round(ww.weekend * 0.15)} to savings each month.</p>
+          </div>
         </div>
       </div>
     </div>
   );
 }
 
-function SummaryTile({ label, value, trend, tone }: { label: string; value: string; trend: string; tone: "up" | "down" | "neutral" }) {
-  const map = { up: "text-primary", down: "text-destructive", neutral: "text-muted-foreground" };
+function InsightCard({ icon, tone, title, body }: { icon: React.ReactNode; tone: "danger" | "warn" | "success"; title: string; body: string }) {
+  const bg = tone === "danger" ? "from-destructive/15 to-transparent border-destructive/30" : tone === "warn" ? "from-accent/15 to-transparent border-accent/30" : "from-success/15 to-transparent border-success/30";
+  const c = tone === "danger" ? "text-destructive" : tone === "warn" ? "text-accent-foreground" : "text-success";
   return (
-    <div className="p-5 bg-card border border-border rounded-xl shadow-card hover-lift">
-      <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">{label}</p>
-      <p className="mt-3 text-2xl font-bold font-display tabular-nums leading-none">{value}</p>
-      <p className={`mt-2 text-xs font-semibold ${map[tone]}`}>{trend}</p>
+    <div className={"p-5 rounded-xl bg-gradient-to-br border " + bg}>
+      <div className={"size-10 rounded-lg bg-background/60 grid place-items-center mb-3 " + c}>{icon}</div>
+      <p className="font-bold font-display">{title}</p>
+      <p className="text-xs text-muted-foreground mt-1">{body}</p>
     </div>
   );
 }
