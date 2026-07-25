@@ -12,6 +12,8 @@
     "fraud:test": "python py/fraud_service.py --selftest",
     "verify:bank": "node --experimental-strip-types --no-warnings --import ./scripts/register-ts.mjs scripts/verify-bank.mjs",
     "verify:voice": "node --experimental-strip-types --no-warnings --import ./scripts/register-ts.mjs scripts/verify-voice.mjs",
+    "verify:chat": "node --experimental-strip-types --no-warnings --import ./scripts/register-ts.mjs scripts/verify-chat.mjs",
+    "verify:automation": "node --experimental-strip-types --no-warnings --import ./scripts/register-ts.mjs scripts/verify-automation.mjs",
     "seed:bank": "node --experimental-strip-types --no-warnings --import ./scripts/register-ts.mjs scripts/seed-bank.mjs",
     "lint": "eslint .",
     "format": "prettier --write ."

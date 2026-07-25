@@ -78,6 +78,28 @@ function listify(items: string[]): string {
 }
 
 // ---------------------------------------------------------------------------
+// Argument validation — a tool call is model-generated input, so it is checked
+// at this boundary before it can reach money or the database. Throwing here is
+// caught by executeTool and comes back as a normal tool result.
+// ---------------------------------------------------------------------------
+
+function num(v: unknown, label: string, min: number, max: number): number {
+  const n = typeof v === "number" ? v : Number(v);
+  if (!Number.isFinite(n)) throw new Error(`${label} must be a number, got "${String(v)}"`);
+  if (n < min || n > max) throw new Error(`${label} must be between ${min} and ${max}, got ${n}`);
+  return n;
+}
+
+function str(v: unknown, label: string, max = 120): string {
+  const s = String(v ?? "").trim();
+  if (!s) throw new Error(`${label} is required`);
+  return s.slice(0, max);
+}
+
+/** Upper bound on a single agent-initiated payment. */
+const MAX_PAYMENT = 25_000;
+
+// ---------------------------------------------------------------------------
 // READ tools — query the app's live data
 // ---------------------------------------------------------------------------
 
@@ -608,10 +630,13 @@ tools.set("createGoal", def(
   },
   ["name", "target", "deadline"],
   async (args) => {
+    const name = str(args.name, "name", 60);
+    const target = num(args.target, "target", 1, 10_000_000);
+    const deadline = str(args.deadline, "deadline", 30);
     try {
       const { createGoal } = await import("@/lib/goals.functions");
-      await createGoal({ data: { name: args.name as string, emoji: (args.emoji as string) ?? "🎯", target: args.target as number, deadline: args.deadline as string } });
-      return `✅ Goal created: "${args.name}" — target ${fmt(args.target as number)}, due ${args.deadline}`;
+      await createGoal({ data: { name, emoji: (args.emoji as string) ?? "🎯", target, deadline } });
+      return `✅ Goal created: "${name}" — target ${fmt(target)}, due ${deadline}`;
     } catch (e: any) {
       return `❌ Failed to create goal: ${e?.message ?? "Unknown error"}`;
     }
@@ -649,10 +674,11 @@ tools.set("contributeToGoal", def(
   },
   ["id", "amount"],
   async (args) => {
+    const amount = num(args.amount, "amount", 0.01, MAX_PAYMENT);
     try {
       const { contributeToGoal } = await import("@/lib/goals.functions");
-      await contributeToGoal({ data: { id: args.id as string, amount: args.amount as number } });
-      return `✅ Contributed ${fmt(args.amount as number)} to goal`;
+      await contributeToGoal({ data: { id: str(args.id, "id"), amount } });
+      return `✅ Contributed ${fmt(amount)} to goal`;
     } catch (e: any) {
       return `❌ Failed to contribute: ${e?.message ?? "Unknown error"}`;
     }
@@ -677,19 +703,108 @@ tools.set("deleteGoal", def(
   },
 ));
 
+// The structured shapes the model must produce. Kept as literals here so the
+// tool schema and the engine can't drift apart — both read schema.ts.
+const CONDITION_PARAM: ToolParam = {
+  type: "array",
+  description: "Conditions to match. Omit or leave empty to match everything.",
+  items: {
+    type: "object",
+    properties: {
+      field: { type: "string", description: "What to look at", enum: ["amount", "merchant", "category", "risk", "account", "dayOfWeek", "hour", "isSubscription", "isIncome"] },
+      op: { type: "string", description: "How to compare", enum: ["gt", "gte", "lt", "lte", "eq", "neq", "contains", "startsWith", "between", "isTrue", "isFalse"] },
+      value: { type: "string", description: "Value to compare against; omit for isTrue/isFalse" },
+      value2: { type: "string", description: "Upper bound, only for 'between'" },
+    },
+    required: ["field", "op"],
+  },
+};
+
+const ACTION_PARAM: ToolParam = {
+  type: "array",
+  description: "What to do when it matches. Call getAutomationCatalog first if unsure which parameters each action needs.",
+  items: {
+    type: "object",
+    properties: {
+      type: { type: "string", description: "Action to run", enum: ["categorize", "tag", "alert", "flagForReview", "requireApproval", "block", "roundUpToGoal", "transferToGoal", "transferPercentToGoal", "setBudget", "adjustBudget", "notify"] },
+      params: { type: "object", description: "Parameters for the action, e.g. { \"goal\": \"Holiday\", \"percent\": 10 }" },
+    },
+    required: ["type"],
+  },
+};
+
+const LOGIC_PARAM: ToolParam = { type: "string", description: "Combine conditions with and/or (default and)", enum: ["and", "or"] };
+
+/** Normalises the loose JSON a model produces into engine-shaped values. */
+function toConditions(raw: unknown): any[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((c: any) => ({
+    field: String(c?.field ?? ""),
+    op: String(c?.op ?? ""),
+    ...(c?.value !== undefined && c?.value !== "" ? { value: c.value } : {}),
+    ...(c?.value2 !== undefined && c?.value2 !== "" ? { value2: c.value2 } : {}),
+  }));
+}
+
+function toActions(raw: unknown): any[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((a: any) => ({
+    type: String(a?.type ?? ""),
+    params: a?.params && typeof a.params === "object" ? a.params : {},
+  }));
+}
+
+tools.set("getAutomationCatalog", def(
+  "getAutomationCatalog",
+  "List every trigger, condition field, operator and action the automation engine supports, with the parameters each one takes. Call this before building a rule or workflow so the config you send is valid.",
+  {},
+  undefined,
+  async () => {
+    const { FIELDS, OPERATORS, ACTIONS, TRIGGERS } = await import("@/lib/automation/schema");
+    return `DATA: ${JSON.stringify({
+      triggers: TRIGGERS.map((t) => ({ type: t.key, label: t.label, when: t.description, params: t.params.map((p) => ({ key: p.key, kind: p.kind, required: !!p.required, default: p.default })) })),
+      conditionFields: FIELDS.map((f) => ({ field: f.key, label: f.label, kind: f.kind, operators: f.operators, hint: f.hint })),
+      operators: Object.entries(OPERATORS).map(([key, o]) => ({ op: key, label: o.label, values: o.arity })),
+      actions: ACTIONS.map((a) => ({ type: a.key, label: a.label, does: a.description, params: a.params.map((p) => ({ key: p.key, kind: p.kind, required: !!p.required, min: p.min, max: p.max, default: p.default })) })),
+    })}`;
+  },
+));
+
+tools.set("previewRule", def(
+  "previewRule",
+  "Dry-run a rule against the user's real transactions WITHOUT saving it — returns how many match, the total money involved, sample transactions and the effects. Always preview before createRule so you can tell the user what it will catch.",
+  { conditions: CONDITION_PARAM, logic: LOGIC_PARAM, actions: ACTION_PARAM },
+  ["conditions", "actions"],
+  async (args) => {
+    const config = { conditions: toConditions(args.conditions), logic: (args.logic as any) ?? "and", actions: toActions(args.actions) };
+    const { validateConfig } = await import("@/lib/automation/schema");
+    const errors = validateConfig(config as any);
+    if (errors.length) return `❌ That rule isn't valid: ${errors.join("; ")}`;
+    try {
+      const { previewRule } = await import("@/lib/workflows.functions");
+      const result: any = await previewRule({ data: { config: config as any } });
+      return `DATA: ${JSON.stringify(result)}`;
+    } catch (e: any) {
+      return `❌ Preview failed: ${e?.message ?? "Unknown error"}`;
+    }
+  },
+));
+
 tools.set("createRule", def(
   "createRule",
-  "Create a new transaction categorization or alert rule",
-  {
-    when: { type: "string", description: "Condition (e.g. 'Merchant contains Amazon')" },
-    then: { type: "string", description: "Action (e.g. 'Category = Shopping')" },
-  },
-  ["when", "then"],
+  "Create a rule that runs on every transaction. Build it from structured conditions and actions — call getAutomationCatalog for the vocabulary and previewRule to check what it catches first.",
+  { conditions: CONDITION_PARAM, logic: LOGIC_PARAM, actions: ACTION_PARAM },
+  ["conditions", "actions"],
   async (args) => {
+    const config = { conditions: toConditions(args.conditions), logic: (args.logic as any) ?? "and", actions: toActions(args.actions) };
+    const { validateConfig, describeRule } = await import("@/lib/automation/schema");
+    const errors = validateConfig(config as any);
+    if (errors.length) return `❌ That rule isn't valid: ${errors.join("; ")}`;
+    const { when, then } = describeRule(config as any);
     try {
       const { createRule } = await import("@/lib/workflows.functions");
-      await createRule({ data: { when: args.when as string, then: args.then as string } });
-      return `✅ Rule created: IF "${args.when}" THEN "${args.then}"`;
+      await createRule({ data: { when, then, config: config as any } });
+      return `✅ Rule created and live: IF ${when} THEN ${then}`;
     } catch (e: any) {
       return `❌ Failed to create rule: ${e?.message ?? "Unknown error"}`;
     }
@@ -735,18 +850,40 @@ tools.set("deleteRule", def(
 
 tools.set("createWorkflow", def(
   "createWorkflow",
-  "Create a new automation workflow",
+  "Create an automation workflow: a trigger that fires it, optional conditions that narrow it, and actions it performs. Call getAutomationCatalog for the available triggers and actions first.",
   {
     name: { type: "string", description: "Workflow name" },
-    trigger: { type: "string", description: "Trigger condition (e.g. 'Every purchase')" },
-    action: { type: "string", description: "Action to perform (e.g. 'Move round-up cents to savings')" },
+    trigger: {
+      type: "object",
+      description: "What fires it, e.g. { \"type\": \"incomeReceived\" } or { \"type\": \"transactionOver\", \"params\": { \"amount\": 200 } }",
+      properties: {
+        type: { type: "string", description: "Trigger type", enum: ["everyTransaction", "transactionOver", "categorySpendOver", "budgetExceeded", "lowBalance", "riskOver", "incomeReceived", "monthlyOn", "weeklyOn", "manual"] },
+        params: { type: "object", description: "Trigger parameters" },
+      },
+      required: ["type"],
+    },
+    conditions: CONDITION_PARAM,
+    logic: LOGIC_PARAM,
+    actions: ACTION_PARAM,
   },
-  ["name", "trigger", "action"],
+  ["name", "trigger", "actions"],
   async (args) => {
+    const name = str(args.name, "name", 60);
+    const rawTrigger = (args.trigger ?? {}) as any;
+    const config = {
+      trigger: { type: String(rawTrigger?.type ?? "manual"), params: rawTrigger?.params && typeof rawTrigger.params === "object" ? rawTrigger.params : {} },
+      conditions: toConditions(args.conditions),
+      logic: (args.logic as any) ?? "and",
+      actions: toActions(args.actions),
+    };
+    const { validateConfig, describeWorkflow } = await import("@/lib/automation/schema");
+    const errors = validateConfig(config as any);
+    if (errors.length) return `❌ That workflow isn't valid: ${errors.join("; ")}`;
+    const described = describeWorkflow(config as any);
     try {
       const { createWorkflow } = await import("@/lib/workflows.functions");
-      await createWorkflow({ data: { name: args.name as string, trigger: args.trigger as string, action: args.action as string } });
-      return `✅ Workflow created: "${args.name}"`;
+      await createWorkflow({ data: { name, trigger: described.trigger, action: described.action, config: config as any } });
+      return `✅ Workflow "${name}" created and armed — fires when ${described.trigger}, then will ${described.action}`;
     } catch (e: any) {
       return `❌ Failed to create workflow: ${e?.message ?? "Unknown error"}`;
     }
@@ -774,16 +911,19 @@ tools.set("toggleWorkflow", def(
 
 tools.set("runWorkflow", def(
   "runWorkflow",
-  "Trigger a workflow to run immediately",
+  "Run a workflow now against live data. Use dryRun first to show the user what it would do — a dry run writes nothing.",
   {
     id: { type: "string", description: "Workflow ID to run" },
+    dryRun: { type: "boolean", description: "Preview only, change nothing (default false)" },
   },
   ["id"],
   async (args) => {
     try {
       const { runWorkflow } = await import("@/lib/workflows.functions");
-      await runWorkflow({ data: { id: args.id as string } });
-      return `✅ Workflow triggered`;
+      const r: any = await runWorkflow({ data: { id: str(args.id, "id"), dryRun: !!args.dryRun } });
+      if (!r.fired) return `The workflow did not fire — ${r.reason}. Nothing was changed.`;
+      const head = r.dryRun ? `Dry run (nothing was changed)` : `Ran`;
+      return `${head}: ${r.reason}. Matched ${r.matched} transaction(s).\n\nDATA: ${JSON.stringify(r)}`;
     } catch (e: any) {
       return `❌ Failed to run workflow: ${e?.message ?? "Unknown error"}`;
     }
@@ -819,10 +959,12 @@ tools.set("makePayment", def(
   },
   ["recipient", "amount"],
   async (args) => {
+    const recipient = str(args.recipient, "recipient", 80);
+    const amount = num(args.amount, "amount", 0.01, MAX_PAYMENT);
     try {
       const { createPayment } = await import("@/lib/payments.functions");
-      await createPayment({ data: { recipient: args.recipient as string, amount: args.amount as number, reference: (args.reference as string) ?? "", frequency: (args.frequency as string) ?? "One-time" } });
-      return `✅ Payment created: ${fmt(args.amount as number)} to ${args.recipient}`;
+      await createPayment({ data: { recipient, amount, reference: String(args.reference ?? "").slice(0, 140), frequency: (args.frequency as string) ?? "One-time" } });
+      return `✅ Payment created: ${fmt(amount)} to ${recipient}`;
     } catch (e: any) {
       return `❌ Failed to create payment: ${e?.message ?? "Unknown error"}`;
     }
@@ -873,6 +1015,272 @@ tools.set("dismissNotification", def(
   },
 ));
 
+tools.set("setBudget", def(
+  "setBudget",
+  "Create a budget for a category, or change an existing one's monthly limit. Use this when the user asks to set, raise, lower, or add a budget.",
+  {
+    category: { type: "string", description: "Spending category (groceries, dining, fuel, shopping, ...)" },
+    monthly: { type: "number", description: "Monthly limit in dollars" },
+    icon: { type: "string", description: "Emoji icon (optional)" },
+  },
+  ["category", "monthly"],
+  async (args) => {
+    const category = str(args.category, "category", 40);
+    const monthly = num(args.monthly, "monthly", 0, 1_000_000);
+    try {
+      const { upsertBudget } = await import("@/lib/budgets.functions");
+      await upsertBudget({ data: { category, monthly, icon: (args.icon as string) ?? undefined } });
+      return `✅ Budget set: ${category} — ${fmt(monthly)}/month`;
+    } catch (e: any) {
+      return `❌ Failed to set budget: ${e?.message ?? "Unknown error"}`;
+    }
+  },
+));
+
+tools.set("deleteBudget", def(
+  "deleteBudget",
+  "Remove the budget for a category",
+  { category: { type: "string", description: "Category whose budget should be removed" } },
+  ["category"],
+  async (args) => {
+    const category = str(args.category, "category", 40);
+    try {
+      const { deleteBudget } = await import("@/lib/budgets.functions");
+      await deleteBudget({ data: { category } });
+      return `✅ Budget removed for ${category}`;
+    } catch (e: any) {
+      return `❌ Failed to remove budget: ${e?.message ?? "Unknown error"}`;
+    }
+  },
+));
+
+tools.set("predictSpending", def(
+  "predictSpending",
+  "Forecast future spending with the ML predictor (Holt-Winters + regression + seasonality). Returns per-category predictions with confidence, trend direction, volatility and a dated forecast series with upper/lower bounds. Use this for any 'will I', 'predict', 'forecast', 'next month' question — it is far more accurate than extrapolating the numbers yourself.",
+  { days: { type: "number", description: "How many days ahead to forecast (default 30, max 180)" } },
+  undefined,
+  async (args) => {
+    const snap = await loadSnapshot();
+    if (!snap.ok) return `Error: ${snap.error}`;
+    const days = Math.round(num(args.days ?? 30, "days", 1, 180));
+
+    const { predictCategorySpending, predictNextValue, buildMonthlyTimeSeries, detectRecurringTransactions } =
+      await import("@/lib/ml/predictor");
+
+    const txs = snap.transactions.map((t: any) => ({
+      amount: t.amount, merchant: t.merchant, description: t.category, date: t.date,
+    }));
+    if (txs.length < 2) return "Not enough transaction history to forecast. Sync more data first.";
+
+    const cats = predictCategorySpending(txs);
+    const monthly = buildMonthlyTimeSeries(txs.map((t) => ({ amount: t.amount, date: t.date })), 12);
+    const spendSeries = monthly.map((m) => m.expense).filter((v) => v > 0);
+    const overall = predictNextValue(spendSeries.length >= 2 ? spendSeries : [0, 0], Math.ceil(days / 30) || 1);
+    const recurring = detectRecurringTransactions(
+      txs.map((t) => ({ merchant: t.merchant, amount: t.amount, date: t.date })),
+    ).filter((m) => m.isRecurring).slice(0, 8);
+
+    const data = {
+      horizonDays: days,
+      overall: {
+        nextMonthPredicted: Math.round(overall.nextValue),
+        trend: overall.trend,
+        confidence: Math.round(overall.confidence * 100),
+        volatility: Math.round(overall.volatility * 100),
+        regime: overall.regime,
+        anomalyRisk: Math.round(overall.anomalyProbability * 100),
+        series: overall.forecast.map((f) => ({
+          date: f.date,
+          predicted: Math.round(f.predicted ?? 0),
+          upper: Math.round(f.upperBound ?? 0),
+          lower: Math.round(f.lowerBound ?? 0),
+        })),
+      },
+      byCategory: cats.categoryInsights.slice(0, 10).map((c) => ({
+        category: c.category,
+        current: Math.round(c.current),
+        predicted: Math.round(c.predicted),
+        changePct: Math.round(c.change),
+        trend: c.trend,
+        anomalous: c.isAnomalous,
+      })),
+      totalPredicted: Math.round(cats.totalPredicted),
+      topCategory: cats.topCategory,
+      watchList: cats.anomalousCategories,
+      committedRecurring: recurring.map((m) => ({
+        merchant: m.merchant,
+        avgAmount: Math.round(m.avgAmount),
+        perMonth: Math.round(m.frequency * 10) / 10,
+        confidence: Math.round(m.confidence * 100),
+      })),
+    };
+    return `DATA: ${JSON.stringify(data)}\n\nMETHOD: blended exponential smoothing, linear regression, Holt-Winters and last-value, with 95% bounds widened by observed volatility. Confidence ${data.overall.confidence}% reflects fit quality (r²) and volatility — cite it and explain the drivers when you answer.`;
+  },
+));
+
+tools.set("getRecommendations", def(
+  "getRecommendations",
+  "Get ranked, personalised money recommendations computed from live data — each has an estimated dollar impact and the evidence behind it. Use for 'what should I do', 'how do I improve', 'advice', 'optimize', 'plan' questions so the advice is grounded in the user's real numbers instead of generic tips.",
+  {},
+  undefined,
+  async () => {
+    const snap = await loadSnapshot();
+    if (!snap.ok) return `Error: ${snap.error}`;
+    const { accounts, transactions } = snap;
+
+    const liquidity = accounts.filter((a: any) => a.type === "checking" || a.type === "savings").reduce((s: number, a: any) => s + a.balance, 0);
+    const debt = Math.abs(accounts.filter((a: any) => a.type === "credit" || a.type === "loan").reduce((s: number, a: any) => s + a.balance, 0));
+
+    const catMap = new Map<string, number>();
+    for (const t of transactions) {
+      if (t.amount >= 0 || t.category === "transfer" || t.category === "investment") continue;
+      catMap.set(t.category, (catMap.get(t.category) ?? 0) + Math.abs(t.amount));
+    }
+    const spend = [...catMap.entries()].sort((a, b) => b[1] - a[1]);
+    const totalSpend = spend.reduce((s, [, v]) => s + v, 0);
+    const income = transactions.filter((t: any) => t.category === "salary").reduce((s: number, t: any) => s + Math.abs(t.amount), 0);
+
+    const subs = new Map<string, number>();
+    for (const t of transactions) if (t.isSubscription) subs.set(t.merchant, Math.abs(t.amount));
+    const subTotal = [...subs.values()].reduce((s, v) => s + v, 0);
+
+    const recs: { title: string; why: string; impact: number; effort: "low" | "medium" | "high"; action: string }[] = [];
+
+    if (subs.size > 0) {
+      recs.push({
+        title: `Audit ${subs.size} recurring subscription${subs.size !== 1 ? "s" : ""}`,
+        why: `${[...subs.keys()].slice(0, 4).join(", ")} recur every month and total ${fmt(subTotal)}. Cancelling the unused half is the fastest cut available to you.`,
+        impact: Math.round(subTotal * 0.5 * 12),
+        effort: "low",
+        action: "Review recurring merchants and cancel what you no longer use",
+      });
+    }
+    if (spend[0] && totalSpend > 0 && spend[0][1] / totalSpend > 0.3) {
+      recs.push({
+        title: `Cap ${spend[0][0]} spending`,
+        why: `${spend[0][0]} is ${Math.round((spend[0][1] / totalSpend) * 100)}% of everything you spend (${fmt(spend[0][1])}). A single category that dominates is where a 10% cut is worth the most.`,
+        impact: Math.round(spend[0][1] * 0.1 * 12),
+        effort: "medium",
+        action: `Set a budget for ${spend[0][0]} at 10% below current spend`,
+      });
+    }
+    const monthlyBurn = totalSpend / Math.max(1, transactions.length) * 30;
+    const runwayMonths = monthlyBurn > 0 ? liquidity / monthlyBurn : 0;
+    if (runwayMonths < 3) {
+      recs.push({
+        title: "Build the emergency fund to 3 months",
+        why: `Liquid cash of ${fmt(liquidity)} covers about ${runwayMonths.toFixed(1)} months at your current burn of ${fmt(monthlyBurn)}/mo. Below three months, one surprise becomes debt.`,
+        impact: Math.round(monthlyBurn * 3 - liquidity),
+        effort: "high",
+        action: "Automate a transfer to savings on payday",
+      });
+    }
+    if (debt > 0 && income > 0 && debt > income * 0.4) {
+      recs.push({
+        title: "Attack high-interest debt first",
+        why: `Debt of ${fmt(debt)} is large relative to income. Interest on it almost certainly outruns any savings rate you can earn, so every spare dollar returns more here.`,
+        impact: Math.round(debt * 0.18),
+        effort: "medium",
+        action: "Route surplus cash to the highest-rate balance",
+      });
+    }
+    const flagged = transactions.filter((t: any) => (t.risk ?? 0) >= 60);
+    if (flagged.length > 0) {
+      recs.push({
+        title: `Review ${flagged.length} flagged transaction${flagged.length !== 1 ? "s" : ""}`,
+        why: `${flagged.slice(0, 3).map((t: any) => `${t.merchant} (${t.risk}% risk)`).join(", ")} deviate from your normal pattern. Unreviewed fraud compounds.`,
+        impact: Math.round(flagged.reduce((s: number, t: any) => s + Math.abs(t.amount), 0)),
+        effort: "low",
+        action: "Open the Fraud page and confirm or dispute each alert",
+      });
+    }
+
+    recs.sort((a, b) => b.impact - a.impact);
+    if (recs.length === 0) return "No issues found — spending, debt and runway all look healthy.\n\nDATA: " + JSON.stringify({ recommendations: [] });
+    return `DATA: ${JSON.stringify({ recommendations: recs, totalAnnualImpact: recs.reduce((s, r) => s + r.impact, 0) })}`;
+  },
+));
+
+// ---------------------------------------------------------------------------
+// Long-term memory tools
+// ---------------------------------------------------------------------------
+
+tools.set("remember", def(
+  "remember",
+  "Save a durable fact about the user so it survives into future conversations — their goals, deadlines, constraints, preferences, family situation, risk appetite. Call this whenever the user states something personal and lasting ('I get paid on the 15th', 'I'm saving for a house in 2027', 'never suggest credit cards'). Do not store transaction data — that is already live.",
+  { fact: { type: "string", description: "One short fact, written in the third person" } },
+  ["fact"],
+  async (args) => {
+    const { rememberFact } = await import("@/lib/chat/memory");
+    const fact = str(args.fact, "fact", 240);
+    const all = rememberFact(fact);
+    return `🧠 Remembered: "${fact}" (${all.length} facts stored)`;
+  },
+));
+
+tools.set("forget", def(
+  "forget",
+  "Delete stored facts. Pass `match` to drop facts containing that text, or omit it to clear all memory.",
+  { match: { type: "string", description: "Text to match; omit to clear everything" } },
+  undefined,
+  async (args) => {
+    const { forgetFacts } = await import("@/lib/chat/memory");
+    const removed = forgetFacts(args.match ? String(args.match) : undefined);
+    return `🧠 Forgot ${removed} fact(s)`;
+  },
+));
+
+tools.set("getMemory", def(
+  "getMemory",
+  "List everything currently remembered about the user",
+  {},
+  undefined,
+  async () => {
+    const { loadFacts } = await import("@/lib/chat/memory");
+    const facts = loadFacts();
+    if (facts.length === 0) return "Nothing stored in long-term memory yet.";
+    return `Long-term memory (${facts.length}):\n${listify(facts.map((f) => `${f.text} — saved ${new Date(f.at).toLocaleDateString()}`))}`;
+  },
+));
+
+// ---------------------------------------------------------------------------
+// Navigation — lets the chat drive the rest of the app
+// ---------------------------------------------------------------------------
+
+// Only these routes can be opened, so a malformed or injected argument can't be
+// turned into an arbitrary URL.
+const ROUTES: Record<string, string> = {
+  dashboard: "/dashboard", accounts: "/accounts", transactions: "/transactions",
+  spending: "/spending", budget: "/budget", goals: "/goals", insights: "/insights",
+  recommendations: "/recommendations", fraud: "/fraud", cashflow: "/cashflow",
+  payments: "/payments", reports: "/reports", rules: "/rules",
+  workflows: "/smart-workflows", notifications: "/notifications", settings: "/settings",
+  health: "/health", income: "/income", balances: "/balances", categories: "/categories",
+  search: "/search", profile: "/profile", automation: "/automation",
+};
+
+let navigateHandler: ((path: string) => void) | null = null;
+
+/** Registered by the chat UI so navigation stays inside the router. */
+export function setNavigationHandler(fn: ((path: string) => void) | null): void {
+  navigateHandler = fn;
+}
+
+tools.set("navigate", def(
+  "navigate",
+  "Open a page of the app for the user. Use it when a page shows the answer better than chat can, or when the user asks to go somewhere.",
+  { page: { type: "string", description: "Page to open", enum: Object.keys(ROUTES) } },
+  ["page"],
+  async (args) => {
+    const key = str(args.page, "page", 40).toLowerCase();
+    const path = ROUTES[key];
+    if (!path) return `❌ Unknown page "${key}". Available: ${Object.keys(ROUTES).join(", ")}`;
+    if (!navigateHandler) return `The ${key} page is at ${path}.`;
+    navigateHandler(path);
+    return `✅ Opened the ${key} page`;
+  },
+));
+
 // ---------------------------------------------------------------------------
 // Exports
 // ---------------------------------------------------------------------------
@@ -881,12 +1289,55 @@ export function getAllTools(): ToolDefinition[] {
   return [...tools.values()].map((t) => t.definition);
 }
 
-/** Tools whose names start with a mutating verb must not read a stale snapshot next. */
-const MUTATING = /^(create|update|delete|toggle|run|make|contribute|dismiss)/;
+/**
+ * Tools that move money, delete data or change settings. The UI asks the user
+ * before any of these run — the model proposes, the person approves.
+ */
+export const NEEDS_CONFIRMATION = new Set([
+  "makePayment", "contributeToGoal",
+  "deleteGoal", "deleteRule", "deleteWorkflow", "deleteBudget",
+  "createRule", "createWorkflow", "runWorkflow", "toggleRule", "toggleWorkflow",
+  "setBudget", "updatePreferences", "forget",
+]);
 
-export async function executeTool(name: string, args: Record<string, unknown>): Promise<string> {
+/** Human-readable summary of what a call will do, shown in the approval prompt. */
+export function describeCall(name: string, args: Record<string, unknown>): string {
+  switch (name) {
+    case "makePayment": return `Send ${fmt(Number(args.amount) || 0)} to ${args.recipient}${args.frequency && args.frequency !== "One-time" ? ` (${String(args.frequency).toLowerCase()})` : ""}.`;
+    case "contributeToGoal": return `Move ${fmt(Number(args.amount) || 0)} into a savings goal.`;
+    case "setBudget": return `Set the ${args.category} budget to ${fmt(Number(args.monthly) || 0)}/month.`;
+    case "deleteBudget": return `Remove the ${args.category} budget.`;
+    case "updatePreferences": return `Change settings: ${Object.entries(args).map(([k, v]) => `${k} → ${v}`).join(", ")}.`;
+    case "forget": return args.match ? `Forget stored facts matching "${args.match}".` : `Erase all long-term memory.`;
+    case "createRule": return `Create rule: IF ${args.when} THEN ${args.then}.`;
+    case "createWorkflow": return `Create workflow "${args.name}": ${args.trigger} → ${args.action}.`;
+    case "runWorkflow": return `Run a workflow now.`;
+    default: {
+      const verb = name.replace(/([A-Z])/g, " $1").toLowerCase();
+      return `Perform: ${verb.trim()}.`;
+    }
+  }
+}
+
+/** Tools whose names start with a mutating verb must not read a stale snapshot next. */
+const MUTATING = /^(create|update|delete|toggle|run|make|contribute|dismiss|set|remember|forget)/;
+
+/** Asked for approval before a NEEDS_CONFIRMATION tool runs. Return false to cancel. */
+export type ConfirmFn = (name: string, args: Record<string, unknown>) => Promise<boolean>;
+
+export async function executeTool(
+  name: string,
+  args: Record<string, unknown>,
+  confirm?: ConfirmFn,
+): Promise<string> {
   const entry = tools.get(name);
   if (!entry) return `Error: Unknown tool "${name}"`;
+  // The gate lives here rather than in the UI so every path to a write — chat,
+  // voice, a future scheduled agent — has to pass through it.
+  if (NEEDS_CONFIRMATION.has(name)) {
+    if (!confirm) return `Blocked: "${name}" changes your data and needs approval, which isn't available here. Ask again in the chat.`;
+    if (!(await confirm(name, args))) return `🚫 Cancelled by the user — nothing was changed. Ask what they'd prefer instead.`;
+  }
   try {
     const result = await entry.handler(args);
     if (MUTATING.test(name)) invalidateSnapshot();
@@ -903,17 +1354,18 @@ export async function executeTool(name: string, args: Record<string, unknown>): 
  */
 export async function executeTools(
   calls: { id: string; name: string; args: Record<string, unknown> }[],
+  confirm?: ConfirmFn,
 ): Promise<{ id: string; name: string; result: string }[]> {
   const reads = calls.filter((c) => !MUTATING.test(c.name));
   const writes = calls.filter((c) => MUTATING.test(c.name));
 
   const readResults = await Promise.all(
-    reads.map(async (c) => ({ id: c.id, name: c.name, result: await executeTool(c.name, c.args) })),
+    reads.map(async (c) => ({ id: c.id, name: c.name, result: await executeTool(c.name, c.args, confirm) })),
   );
 
   const writeResults: { id: string; name: string; result: string }[] = [];
   for (const c of writes) {
-    writeResults.push({ id: c.id, name: c.name, result: await executeTool(c.name, c.args) });
+    writeResults.push({ id: c.id, name: c.name, result: await executeTool(c.name, c.args, confirm) });
   }
 
   // Preserve the order the model asked for, so tool_call_ids line up.

@@ -5,8 +5,9 @@ import { Send, Sparkles, Bot, User, Plus, Mic, MicOff, Loader2, ThumbsUp, Thumbs
 import { useAccounts, useLiveAnalytics } from "@/lib/data-service";
 import { AIResponseRenderer, ChatMarkdown } from "@/components/chat-components";
 import { OpenRouterSettings, useOpenRouterKey } from "@/components/openrouter-settings";
-import { callOpenRouter, buildSystemPrompt, parseAIResponse } from "@/lib/openrouter";
-import { getAllTools, executeTools } from "@/lib/chat/tools";
+import { callOpenRouter, buildSystemPrompt, parseAIResponse, loadAgentKnowledge } from "@/lib/openrouter";
+import { getAllTools, executeTools, describeCall, setNavigationHandler, type ConfirmFn } from "@/lib/chat/tools";
+import { loadFacts } from "@/lib/chat/memory";
 import type { AIResponse } from "@/lib/chat-engine";
 import type { OpenRouterMessage } from "@/lib/openrouter";
 import { useVoice } from "@/hooks/use-voice";
@@ -14,6 +15,7 @@ import { VOICE_HELP } from "@/lib/voice-commands";
 import { cn } from "@/lib/utils";
 import { useDebounce } from "@/hooks/use-debounce";
 import { useRateLimit } from "@/hooks/use-rate-limit";
+import { useConfirm } from "@/hooks/use-confirm";
 
 export const Route = createFileRoute("/assistant")({
   validateSearch: (search: Record<string, unknown>): { q?: string } => ({
@@ -106,6 +108,14 @@ function describeTool(name: string): string {
     makePayment: "Setting up the payment",
     updatePreferences: "Updating your settings",
     dismissNotification: "Dismissing the notification",
+    setBudget: "Setting the budget",
+    deleteBudget: "Removing the budget",
+    predictSpending: "Running the forecast model",
+    getRecommendations: "Working out what to recommend",
+    remember: "Committing that to memory",
+    forget: "Clearing memory",
+    getMemory: "Recalling what I know about you",
+    navigate: "Opening the page",
   };
   if (known[name]) return known[name];
   return name.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase()).trim() + "\u2026";
@@ -174,6 +184,20 @@ function Assistant() {
   const spokenIdsRef = useRef<Set<string>>(new Set());
 
   const rateLimitedSend = useRateLimit(async (text: string) => text, 10, 60000);
+
+  // Writes are proposed by the model and approved by the person. Nothing that
+  // moves money or deletes data runs without this dialog being accepted.
+  const { confirm, ConfirmDialog } = useConfirm();
+  const approve = useCallback<ConfirmFn>(
+    (name, args) => confirm("Approve this action?", describeCall(name, args)),
+    [confirm],
+  );
+
+  // Lets the `navigate` tool drive the router instead of reloading the page.
+  useEffect(() => {
+    setNavigationHandler((path) => void navigate({ to: path }));
+    return () => setNavigationHandler(null);
+  }, [navigate]);
 
   const updateThread = useCallback((threadId: string, updater: (t: ChatThread) => ChatThread) => {
     setThreads(prev => {
@@ -261,6 +285,7 @@ function Assistant() {
 
     try {
       if (openRouterKey) {
+        const knowledge = await loadAgentKnowledge();
         const systemPrompt = buildSystemPrompt({
           accountsCount: accounts.length,
           monthlyIncome: live.monthlyIncome,
@@ -270,7 +295,8 @@ function Assistant() {
           healthScore: live.healthScore,
           flaggedTxns: live.flaggedTransactions.length,
           lastSyncAt: accounts[0]?.syncedAt,
-        });
+          facts: loadFacts().map(f => f.text),
+        }, knowledge);
 
         const tools = getAllTools();
         const orMessages: OpenRouterMessage[] = [
@@ -303,7 +329,7 @@ function Assistant() {
           }
 
           setActivity(result.calls.map(c => c.name));
-          const results = await executeTools(result.calls);
+          const results = await executeTools(result.calls, approve);
           setActivity([]);
 
           orMessages.push({
@@ -363,7 +389,7 @@ function Assistant() {
       abortRef.current = null;
       setBusy(false);
     }
-  }, [busy, openRouterKey, openRouterModel, rateLimitedSend, accounts, live, activeId, msgs, addMessages, updateMessage]);
+  }, [busy, openRouterKey, openRouterModel, rateLimitedSend, accounts, live, activeId, msgs, addMessages, updateMessage, approve]);
 
   const stopGenerating = useCallback(() => { abortRef.current?.abort(); }, []);
 
@@ -413,6 +439,7 @@ function Assistant() {
 
   return (
     <div className="h-[calc(100vh-4rem)] flex">
+      <ConfirmDialog />
       {sidebarOpen && (
         <div className="hidden sm:flex flex-col w-64 shrink-0 border-r border-border bg-background/50 overflow-hidden">
           <div className="p-3 border-b border-border">

@@ -1,5 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useRemoteWorkflows, useCreateWorkflow, useToggleWorkflow, useRunWorkflow, useDeleteWorkflow, type RemoteWorkflow } from "@/lib/data-service";
+import { useRemoteWorkflows, useCreateWorkflow, useToggleWorkflow, useRunWorkflow, useDeleteWorkflow, useTransactions, useGoals, type RemoteWorkflow } from "@/lib/data-service";
+import { TriggerRow, ConditionRows, ActionRows, type BuilderOptions } from "@/components/automation-builder";
+import { describeConditions, describeWorkflow, triggerSpec, validateConfig, type WorkflowConfig } from "@/lib/automation/schema";
 import { SectionHeading, StatCard } from "@/components/finos-ui";
 import { useConfirm } from "@/hooks/use-confirm";
 import { FilterBar } from "@/components/filter-bar";
@@ -24,23 +26,95 @@ export const Route = createFileRoute("/smart-workflows")({
 
 type WorkflowTemplate = {
   name: string;
-  trigger: string;
-  action: string;
   description: string;
   icon: ReactNode;
   category: string;
+  config: WorkflowConfig;
 };
 
+// Templates are executable configs — picking one arms a workflow that really
+// runs, rather than saving a sentence that describes one.
 const TEMPLATES: WorkflowTemplate[] = [
-  { name: "Payday sweep", trigger: "Salary credited to checking", action: "Move 20% to savings and 5% to investment", description: "Auto-allocate your paycheck across accounts", icon: <TrendingUp className="size-5" />, category: "savings" },
-  { name: "Low balance guard", trigger: "Checking balance < $200", action: "Pause all non-essential spending and notify me", description: "Protect from overdraft and unexpected fees", icon: <Zap className="size-5" />, category: "protection" },
-  { name: "Round-up savings", trigger: "Any purchase completed", action: "Round up to nearest dollar and save the difference", description: "Micro-savings from everyday purchases", icon: <Sparkles className="size-5" />, category: "savings" },
-  { name: "Bill autopay", trigger: "Bill due within 3 days", action: "Schedule payment from checking account", description: "Never miss a bill payment again", icon: <Calendar className="size-5" />, category: "bills" },
-  { name: "Weekly digest", trigger: "Every Sunday 8:00 AM", action: "Send spending summary and category breakdown", description: "Stay on top of your weekly spending", icon: <BarChart3 className="size-5" />, category: "monitoring" },
-  { name: "Overspend alert", trigger: "Category spending exceeds 80% of budget", action: "Send alert with remaining budget and top merchants", description: "Get notified before you blow your budget", icon: <Terminal className="size-5" />, category: "alerts" },
-  { name: "Large transaction review", trigger: "Single transaction > $5,000", action: "Flag for review and require confirmation", description: "Extra security on large payments", icon: <Puzzle className="size-5" />, category: "security" },
-  { name: "Subscription audit", trigger: "Monthly", action: "List all active subscriptions and total monthly cost", description: "Find and cancel unused subscriptions", icon: <Search className="size-5" />, category: "monitoring" },
+  {
+    name: "Payday sweep", description: "Move a fifth of every paycheck into savings the moment it lands",
+    icon: <TrendingUp className="size-5" />, category: "savings",
+    config: {
+      trigger: { type: "incomeReceived", params: {} },
+      conditions: [], logic: "and",
+      actions: [{ type: "transferPercentToGoal", params: { goal: "Emergency Fund", percent: 20 } }],
+    },
+  },
+  {
+    name: "Low balance guard", description: "Warn you before an overdraft, not after",
+    icon: <Zap className="size-5" />, category: "protection",
+    config: {
+      trigger: { type: "lowBalance", params: { amount: 200 } },
+      conditions: [], logic: "and",
+      actions: [{ type: "notify", params: { message: "Balance is running low — pause non-essential spending" } }],
+    },
+  },
+  {
+    name: "Round-up savings", description: "Bank the spare change from every purchase",
+    icon: <Sparkles className="size-5" />, category: "savings",
+    config: {
+      trigger: { type: "everyTransaction", params: {} },
+      conditions: [{ field: "isIncome", op: "isFalse" }], logic: "and",
+      actions: [{ type: "roundUpToGoal", params: { goal: "Emergency Fund", multiplier: 1 } }],
+    },
+  },
+  {
+    name: "Overspend alert", description: "Tell you the moment a budget is blown",
+    icon: <Terminal className="size-5" />, category: "alerts",
+    config: {
+      trigger: { type: "budgetExceeded", params: {} },
+      conditions: [], logic: "and",
+      actions: [{ type: "notify", params: { message: "A budget has been exceeded this month" } }],
+    },
+  },
+  {
+    name: "Weekly digest", description: "A Sunday summary of the week's spending",
+    icon: <BarChart3 className="size-5" />, category: "monitoring",
+    config: {
+      trigger: { type: "weeklyOn", params: { day: "Sunday" } },
+      conditions: [{ field: "isIncome", op: "isFalse" }], logic: "and",
+      actions: [{ type: "notify", params: { message: "This week: {count} transactions" } }],
+    },
+  },
+  {
+    name: "Large transaction review", description: "Hold anything over $5,000 until you confirm",
+    icon: <Puzzle className="size-5" />, category: "security",
+    config: {
+      trigger: { type: "transactionOver", params: { amount: 5000 } },
+      conditions: [{ field: "isIncome", op: "isFalse" }], logic: "and",
+      actions: [{ type: "requireApproval", params: {} }, { type: "alert", params: { message: "Large payment to {merchant}: ${amount}", severity: "critical" } }],
+    },
+  },
+  {
+    name: "Fraud response", description: "Alert immediately on anything the risk engine distrusts",
+    icon: <Search className="size-5" />, category: "security",
+    config: {
+      trigger: { type: "riskOver", params: { score: 70 } },
+      conditions: [], logic: "and",
+      actions: [{ type: "flagForReview", params: {} }, { type: "alert", params: { message: "High-risk: {merchant} ${amount}", severity: "critical" } }],
+    },
+  },
+  {
+    name: "Monthly budget trim", description: "Tighten the dining budget by 10% on the 1st",
+    icon: <Calendar className="size-5" />, category: "monitoring",
+    config: {
+      trigger: { type: "monthlyOn", params: { day: 1 } },
+      conditions: [], logic: "and",
+      actions: [{ type: "adjustBudget", params: { category: "dining", percent: -10 } }],
+    },
+  },
 ];
+
+const EMPTY_WORKFLOW: WorkflowConfig = {
+  trigger: { type: "everyTransaction", params: {} },
+  conditions: [],
+  logic: "and",
+  actions: [{ type: "notify", params: { message: "Automation fired" } }],
+};
 
 type ExecutionLog = {
   id: string;
@@ -102,12 +176,23 @@ function SmartWorkflowsPage() {
   const [showTemplates, setShowTemplates] = useState(false);
   const [showLogs, setShowLogs] = useState(false);
   const [showFlowView, setShowFlowView] = useState<string | null>(null);
-  const [form, setForm] = useState({ name: "", trigger: "", action: "" });
-  const [customTrigger, setCustomTrigger] = useState("");
-  const [customAction, setCustomAction] = useState("");
+  const [name, setName] = useState("");
+  const [config, setConfig] = useState<WorkflowConfig>(EMPTY_WORKFLOW);
   const [executionLogs, setExecutionLogs] = useState<ExecutionLog[]>([]);
 
-  const valid = form.name.trim() && (form.trigger || customTrigger.trim()) && (form.action || customAction.trim());
+  const { data: transactions = [] } = useTransactions();
+  const { data: goals = [] } = useGoals();
+
+  const builderOptions = useMemo<BuilderOptions>(() => ({
+    categories: [...new Set(transactions.map((t: any) => t.category).filter(Boolean))].sort(),
+    merchants: [...new Set(transactions.map((t: any) => t.merchant).filter(Boolean))].sort().slice(0, 200),
+    accounts: [...new Set(transactions.map((t: any) => t.accountName ?? t.accountId).filter(Boolean))] as string[],
+    goals: goals.map((g: any) => g.name).filter(Boolean),
+  }), [transactions, goals]);
+
+  const configErrors = useMemo(() => validateConfig(config as any), [config]);
+  const described = useMemo(() => describeWorkflow(config), [config]);
+  const valid = !!name.trim() && configErrors.length === 0;
 
   const filtered = useMemo(() => {
     let list = workflows;
@@ -131,17 +216,17 @@ function SmartWorkflowsPage() {
   const submit = () => {
     if (!valid) return;
     createWorkflow.mutate(
-      { name: form.name.trim(), trigger: form.trigger || customTrigger.trim(), action: form.action || customAction.trim() },
+      { name: name.trim(), trigger: described.trigger, action: described.action, config },
       {
         onSuccess: () => {
-          toast.success("Workflow created");
-          const newLog: ExecutionLog = {
-            id: crypto.randomUUID(), workflowId: crypto.randomUUID(), workflowName: form.name.trim(),
-            status: "success", timestamp: new Date().toLocaleString(), duration: "0.3s", result: "Workflow created successfully",
-          };
-          setExecutionLogs(prev => [newLog, ...prev]);
-          setForm({ name: "", trigger: "", action: "" });
-          setCustomTrigger(""); setCustomAction("");
+          toast.success("Workflow created and armed");
+          setExecutionLogs(prev => [{
+            id: crypto.randomUUID(), workflowId: crypto.randomUUID(), workflowName: name.trim(),
+            status: "success", timestamp: new Date().toLocaleString(), duration: "—",
+            result: `Created — fires when ${described.trigger}`,
+          }, ...prev]);
+          setName("");
+          setConfig(EMPTY_WORKFLOW);
           setShowForm(false);
         },
         onError: (e) => toast.error(`Could not create workflow: ${(e as Error).message}`),
@@ -149,25 +234,37 @@ function SmartWorkflowsPage() {
     );
   };
 
-  const handleRun = (w: RemoteWorkflow) => {
-    runWorkflow.mutate(w.id, {
-      onSuccess: () => {
-        toast.success(`"${w.name}" completed`);
-        const newLog: ExecutionLog = {
+  /**
+   * Runs the workflow through the engine and reports what actually happened.
+   * `dryRun` evaluates everything but writes nothing, so you can see the
+   * outcome before committing to it.
+   */
+  const handleRun = (w: RemoteWorkflow, dryRun = false) => {
+    const started = Date.now();
+    runWorkflow.mutate({ id: w.id, dryRun }, {
+      onSuccess: (r: any) => {
+        const effects = (r.effects ?? []).map((e: any) => e.summary).join("; ");
+        const result = r.fired
+          ? `${dryRun ? "Dry run — " : ""}${r.reason}. Matched ${r.matched}.${effects ? ` ${effects}` : ""}`
+          : `Did not fire — ${r.reason}`;
+        setExecutionLogs(prev => [{
           id: crypto.randomUUID(), workflowId: w.id, workflowName: w.name,
-          status: Math.random() > 0.15 ? "success" : "error",
-          timestamp: new Date().toLocaleString(), duration: `${(0.2 + Math.random() * 1.8).toFixed(1)}s`,
-          result: Math.random() > 0.15 ? `Executed ${w.action.toLowerCase()} — all conditions met` : "Failed: budget check exceeded limit",
-        };
-        setExecutionLogs(prev => [newLog, ...prev]);
+          status: r.fired ? "success" : "error",
+          timestamp: new Date().toLocaleString(),
+          duration: `${((Date.now() - started) / 1000).toFixed(1)}s`,
+          result,
+        }, ...prev]);
+        if (r.fired) toast.success(dryRun ? `"${w.name}" would run — ${r.matched} matched` : `"${w.name}" ran — ${r.matched} matched`);
+        else toast.info(`"${w.name}" did not fire — ${r.reason}`);
       },
       onError: (e) => toast.error((e as Error).message),
     });
   };
 
   const applyTemplate = useCallback((t: WorkflowTemplate) => {
+    const summary = describeWorkflow(t.config);
     createWorkflow.mutate(
-      { name: t.name, trigger: t.trigger, action: t.action },
+      { name: t.name, trigger: summary.trigger, action: summary.action, config: t.config },
       {
         onSuccess: () => {
           toast.success(`"${t.name}" workflow created from template`);
@@ -179,6 +276,12 @@ function SmartWorkflowsPage() {
   }, [createWorkflow]);
 
   const badge = (w: RemoteWorkflow) => {
+    // A configured workflow knows its own kind; text sniffing is the fallback
+    // for rows created before the engine.
+    const kind = w.config?.trigger ? triggerSpec(w.config.trigger.type)?.kind : undefined;
+    if (kind === "schedule") return { label: "Scheduled", color: "bg-blue-500/10 text-blue-500 ring-blue-500/20" };
+    if (kind === "manual") return { label: "Manual", color: "bg-muted text-muted-foreground ring-border" };
+    if (kind === "event") return { label: "Event", color: "bg-violet-500/10 text-violet-500 ring-violet-500/20" };
     const triggerLower = w.trigger.toLowerCase();
     if (triggerLower.includes("every") || triggerLower.includes("sunday") || triggerLower.includes("monthly")) return { label: "Scheduled", color: "bg-blue-500/10 text-blue-500 ring-blue-500/20" };
     if (triggerLower.includes("when") || triggerLower.includes(">") || triggerLower.includes("<") || triggerLower.includes("exceeds") || triggerLower.includes("drops")) return { label: "Condition", color: "bg-amber-500/10 text-amber-500 ring-amber-500/20" };
@@ -269,7 +372,16 @@ function SmartWorkflowsPage() {
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <button onClick={() => handleRun(w)} disabled={!w.enabled} title="Run now"
+                  <button onClick={() => handleRun(w, true)} title="Dry run — evaluate against live data, change nothing"
+                    className="h-9 px-2.5 rounded-lg text-[11px] font-semibold text-muted-foreground hover:bg-muted hover:text-foreground">
+                    Dry run
+                  </button>
+                  <button onClick={async () => {
+                    // A real run can move money, so it asks first.
+                    const mutating = (w.config?.actions ?? []).some(a => ["transferToGoal", "transferPercentToGoal", "roundUpToGoal", "setBudget", "adjustBudget"].includes(a.type));
+                    if (mutating && !(await confirm("Run this workflow?", `"${w.name}" will ${w.action}. This changes your data.`))) return;
+                    handleRun(w);
+                  }} disabled={!w.enabled} title="Run now"
                     className={cn("size-9 rounded-lg grid place-items-center", w.enabled ? "hover:bg-primary/10 hover:text-primary text-muted-foreground" : "text-muted-foreground/30 cursor-not-allowed")}>
                     <Play className="size-4" />
                   </button>
@@ -299,7 +411,11 @@ function SmartWorkflowsPage() {
                     <ArrowRight className="size-5 text-muted-foreground shrink-0" />
                     <div className="px-4 py-3 rounded-xl bg-amber-500/5 border border-amber-500/20 text-center min-w-[120px]">
                       <p className="text-[10px] uppercase tracking-widest text-amber-500 font-bold mb-1">CONDITIONS</p>
-                      <p className="text-[11px] text-muted-foreground">Always execute</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        {w.config?.conditions?.length
+                          ? describeConditions(w.config.conditions, w.config.logic)
+                          : "Always execute"}
+                      </p>
                     </div>
                     <ArrowRight className="size-5 text-muted-foreground shrink-0" />
                     <div className="px-4 py-3 rounded-xl bg-accent/10 border border-accent/20 text-center min-w-[140px]">
@@ -316,51 +432,68 @@ function SmartWorkflowsPage() {
 
       {showForm && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setShowForm(false)}>
-          <div className="w-full max-w-lg bg-card border border-border rounded-2xl p-6 shadow-xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+          <div className="w-full max-w-2xl bg-card border border-border rounded-2xl p-6 shadow-xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-lg font-bold font-display">Create workflow</h2>
               <button onClick={() => setShowForm(false)} className="size-8 rounded-lg hover:bg-muted grid place-items-center"><X className="size-4" /></button>
             </div>
 
-            <div className="space-y-4">
+            <div className="space-y-5">
               <label className="block">
                 <span className="text-xs font-semibold text-foreground">Workflow name</span>
-                <input autoFocus value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="e.g. Payday sweep"
+                <input autoFocus value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Payday sweep"
                   className="mt-1 w-full h-10 px-3 rounded-lg bg-muted border border-border text-sm outline-none focus:border-primary" />
               </label>
 
-              <label className="block">
-                <span className="text-xs font-semibold text-foreground">Trigger</span>
-                <select value={form.trigger} onChange={e => { setForm({ ...form, trigger: e.target.value }); setCustomTrigger(""); }}
-                  className="mt-1 w-full h-10 px-3 rounded-lg bg-muted border border-border text-sm outline-none focus:border-primary appearance-none">
-                  <option value="">Select a trigger...</option>
-                  {TRIGGER_OPTIONS.map(t => <option key={t} value={t}>{t}</option>)}
-                  <option value="__custom__">Custom trigger...</option>
-                </select>
-                {form.trigger === "__custom__" && (
-                  <input value={customTrigger} onChange={e => setCustomTrigger(e.target.value)} placeholder="Describe your custom trigger..."
-                    className="mt-2 w-full h-10 px-3 rounded-lg bg-muted border border-border text-sm outline-none focus:border-primary" />
-                )}
-              </label>
+              <div>
+                <p className="text-xs font-semibold text-foreground mb-2"><span className="text-primary">WHEN</span> this happens</p>
+                <TriggerRow
+                  trigger={config.trigger}
+                  onChange={(trigger) => setConfig(c => ({ ...c, trigger }))}
+                  options={builderOptions}
+                />
+              </div>
 
-              <label className="block">
-                <span className="text-xs font-semibold text-foreground">Action</span>
-                <select value={form.action} onChange={e => { setForm({ ...form, action: e.target.value }); setCustomAction(""); }}
-                  className="mt-1 w-full h-10 px-3 rounded-lg bg-muted border border-border text-sm outline-none focus:border-primary appearance-none">
-                  <option value="">Select an action...</option>
-                  {ACTION_OPTIONS.map(a => <option key={a} value={a}>{a}</option>)}
-                  <option value="__custom__">Custom action...</option>
-                </select>
-                {form.action === "__custom__" && (
-                  <input value={customAction} onChange={e => setCustomAction(e.target.value)} placeholder="Describe your custom action..."
-                    className="mt-2 w-full h-10 px-3 rounded-lg bg-muted border border-border text-sm outline-none focus:border-primary" />
-                )}
-              </label>
+              <div>
+                <p className="text-xs font-semibold text-foreground mb-2"><span className="text-amber-500">AND</span> these conditions hold</p>
+                <ConditionRows
+                  conditions={config.conditions}
+                  logic={config.logic}
+                  onChange={(conditions) => setConfig(c => ({ ...c, conditions }))}
+                  onLogicChange={(logic) => setConfig(c => ({ ...c, logic }))}
+                  options={builderOptions}
+                />
+              </div>
+
+              <div>
+                <p className="text-xs font-semibold text-foreground mb-2"><span className="text-accent-foreground">THEN</span> do this</p>
+                <ActionRows
+                  actions={config.actions}
+                  onChange={(actions) => setConfig(c => ({ ...c, actions }))}
+                  options={builderOptions}
+                />
+              </div>
+
+              <div className="px-3 py-2.5 rounded-xl bg-muted/50 border border-border">
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  Fires when <span className="text-foreground font-medium">{described.trigger}</span>, then will{" "}
+                  <span className="text-foreground font-medium">{described.action}</span>.
+                </p>
+              </div>
+
+              {configErrors.length > 0 && (
+                <div className="space-y-1">
+                  {configErrors.map((e, i) => <p key={i} className="text-[11px] text-destructive">{e}</p>)}
+                </div>
+              )}
 
               <button onClick={submit} disabled={!valid || createWorkflow.isPending}
                 className="w-full h-10 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:opacity-90 disabled:opacity-50 inline-flex items-center justify-center gap-2">
                 {createWorkflow.isPending && <Loader2 className="size-4 animate-spin" />} Create workflow
               </button>
+              <p className="text-[10px] text-muted-foreground text-center">
+                Test it with <span className="font-semibold">Dry run</span> on the card before letting it move money.
+              </p>
             </div>
           </div>
         </div>
@@ -390,6 +523,9 @@ function SmartWorkflowsPage() {
                         <div className="flex items-center gap-2 mt-2">
                           <span className="text-[10px] px-1.5 py-0.5 rounded bg-primary/5 text-primary">{t.category}</span>
                         </div>
+                        <p className="mt-2 text-[10px] leading-relaxed text-muted-foreground">
+                          Fires when {describeWorkflow(t.config).trigger}, then {describeWorkflow(t.config).action}.
+                        </p>
                       </div>
                     </div>
                   </button>

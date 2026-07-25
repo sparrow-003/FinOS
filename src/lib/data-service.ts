@@ -482,10 +482,11 @@ export function usePayments() {
   });
 }
 
-import { listWorkflows, toggleWorkflow, runWorkflow, createWorkflow, deleteWorkflow, listRules, toggleRule, createRule, deleteRule } from "./workflows.functions";
+import { listWorkflows, toggleWorkflow, runWorkflow, createWorkflow, deleteWorkflow, listRules, toggleRule, createRule, deleteRule, previewRule } from "./workflows.functions";
+import type { RuleConfig, WorkflowConfig } from "./automation/schema";
 
-export type RemoteWorkflow = { id: string; name: string; trigger: string; action: string; enabled: boolean; runs: number };
-export type RemoteRule = { id: string; when: string; then: string; enabled: boolean };
+export type RemoteWorkflow = { id: string; name: string; trigger: string; action: string; enabled: boolean; runs: number; config?: WorkflowConfig | null };
+export type RemoteRule = { id: string; when: string; then: string; enabled: boolean; config?: RuleConfig | null };
 
 export function useRemoteWorkflows() {
   return useQuery({
@@ -509,15 +510,24 @@ export function useToggleWorkflow() {
 export function useRunWorkflow() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => runWorkflow({ data: { id } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["workflows"] }),
+    // A dry run writes nothing, so it must not invalidate anything either.
+    mutationFn: (input: string | { id: string; dryRun?: boolean }) =>
+      runWorkflow({ data: typeof input === "string" ? { id: input } : input }),
+    onSuccess: (_r, input) => {
+      if (typeof input === "string" || !input.dryRun) {
+        qc.invalidateQueries({ queryKey: ["workflows"] });
+        qc.invalidateQueries({ queryKey: ["goals"] });
+        qc.invalidateQueries({ queryKey: ["budgets"] });
+      }
+    },
   });
 }
 
 export function useCreateWorkflow() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: { name: string; trigger: string; action: string }) => createWorkflow({ data }),
+    mutationFn: (data: { name: string; trigger: string; action: string; config?: WorkflowConfig }) =>
+      createWorkflow({ data: data as any }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["workflows"] });
     },
@@ -556,10 +566,17 @@ export function useToggleRule() {
 export function useCreateRule() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: { when: string; then: string }) => createRule({ data }),
+    mutationFn: (data: { when: string; then: string; config?: RuleConfig }) => createRule({ data: data as any }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["rules"] });
     },
+  });
+}
+
+/** Dry-runs a rule config against real transactions — never writes. */
+export function usePreviewRule() {
+  return useMutation({
+    mutationFn: (config: RuleConfig) => previewRule({ data: { config: config as any } }),
   });
 }
 

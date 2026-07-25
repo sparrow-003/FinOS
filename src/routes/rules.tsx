@@ -1,5 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useRemoteRules, useToggleRule, useCreateRule, useDeleteRule, useTransactions, type RemoteRule } from "@/lib/data-service";
+import { useRemoteRules, useToggleRule, useCreateRule, useDeleteRule, useTransactions, usePreviewRule, useGoals, type RemoteRule } from "@/lib/data-service";
+import { ConditionRows, ActionRows, BuilderPreview, type BuilderOptions, type PreviewState } from "@/components/automation-builder";
+import { actionSpec, describeRule, validateConfig, type RuleConfig } from "@/lib/automation/schema";
+import { planRule } from "@/lib/automation/engine";
 import { SectionHeading, StatCard } from "@/components/finos-ui";
 import { FilterBar } from "@/components/filter-bar";
 import { cn } from "@/lib/utils";
@@ -25,25 +28,16 @@ export const Route = createFileRoute("/rules")({
 
 type RuleCategory = "all" | "categorization" | "alerts" | "automation" | "controls";
 
-type ConditionField = "amount" | "merchant" | "category" | "date" | "risk_score" | "account";
-type ConditionOp = "gt" | "lt" | "eq" | "contains" | "starts_with" | "between" | "gte" | "lte";
-
-type Condition = {
-  field: ConditionField;
-  op: ConditionOp;
-  value: string;
-  value2?: string;
-};
-
+// The condition vocabulary lives in @/lib/automation/schema so the builder, the
+// engine and the AI all read the same list.
 type RuleWithMeta = {
   id: string;
   when: string;
   then: string;
   enabled: boolean;
+  config?: RuleConfig | null;
   category: RuleCategory;
   priority: number;
-  conditions: Condition[];
-  logic: "and" | "or";
 };
 
 const CATEGORIES: { key: RuleCategory; label: string; icon: typeof Tag }[] = [
@@ -54,59 +48,88 @@ const CATEGORIES: { key: RuleCategory; label: string; icon: typeof Tag }[] = [
   { key: "controls", label: "Controls", icon: Shield },
 ];
 
-const FIELDS: { key: ConditionField; label: string }[] = [
-  { key: "amount", label: "Amount" },
-  { key: "merchant", label: "Merchant" },
-  { key: "category", label: "Category" },
-  { key: "date", label: "Date" },
-  { key: "risk_score", label: "Risk score" },
-  { key: "account", label: "Account" },
+// Each suggestion is a real, executable config — clicking one creates a rule
+// that runs, not a sentence describing one.
+const SUGGESTIONS: { label: string; description: string; category: RuleCategory; config: RuleConfig }[] = [
+  {
+    label: "Large grocery spend", description: "Flag grocery trips over $200", category: "alerts",
+    config: {
+      conditions: [{ field: "amount", op: "gt", value: 200 }, { field: "category", op: "eq", value: "groceries" }],
+      logic: "and",
+      actions: [{ type: "alert", params: { message: "Big grocery run at {merchant}: ${amount}", severity: "warning" } }],
+    },
+  },
+  {
+    label: "Subscription catcher", description: "Tag every recurring charge so none go unnoticed", category: "categorization",
+    config: {
+      conditions: [{ field: "isSubscription", op: "isTrue" }],
+      logic: "and",
+      actions: [{ type: "tag", params: { tag: "recurring" } }],
+    },
+  },
+  {
+    label: "High-risk blocker", description: "Block anything the fraud engine scores above 80", category: "controls",
+    config: {
+      conditions: [{ field: "risk", op: "gt", value: 80 }],
+      logic: "and",
+      actions: [{ type: "block", params: {} }, { type: "alert", params: { message: "Blocked {merchant} — risk too high", severity: "critical" } }],
+    },
+  },
+  {
+    label: "Payday saver", description: "Move 10% of every incoming payment into savings", category: "automation",
+    config: {
+      conditions: [{ field: "isIncome", op: "isTrue" }, { field: "amount", op: "gt", value: 500 }],
+      logic: "and",
+      actions: [{ type: "transferPercentToGoal", params: { goal: "Emergency Fund", percent: 10 } }],
+    },
+  },
+  {
+    label: "Weekend spending watch", description: "Alert on large Saturday purchases", category: "alerts",
+    config: {
+      conditions: [{ field: "dayOfWeek", op: "eq", value: "Saturday" }, { field: "amount", op: "gt", value: 300 }],
+      logic: "and",
+      actions: [{ type: "alert", params: { message: "Weekend spend: {merchant} ${amount}", severity: "info" } }],
+    },
+  },
+  {
+    label: "Rent guard", description: "Hold anything that looks like rent until you approve it", category: "controls",
+    config: {
+      conditions: [{ field: "merchant", op: "contains", value: "rent" }],
+      logic: "or",
+      actions: [{ type: "requireApproval", params: {} }],
+    },
+  },
+  {
+    label: "Coffee tracker", description: "File every coffee shop run under dining", category: "categorization",
+    config: {
+      conditions: [{ field: "merchant", op: "contains", value: "starbucks" }],
+      logic: "or",
+      actions: [{ type: "categorize", params: { category: "dining" } }],
+    },
+  },
+  {
+    label: "Round-up savings", description: "Round every purchase up and bank the difference", category: "automation",
+    config: {
+      conditions: [{ field: "isIncome", op: "isFalse" }],
+      logic: "and",
+      actions: [{ type: "roundUpToGoal", params: { goal: "Emergency Fund", multiplier: 1 } }],
+    },
+  },
+  {
+    label: "Late-night purchases", description: "Flag anything bought after midnight", category: "alerts",
+    config: {
+      conditions: [{ field: "hour", op: "between", value: 0, value2: 5 }, { field: "amount", op: "gt", value: 100 }],
+      logic: "and",
+      actions: [{ type: "flagForReview", params: {} }],
+    },
+  },
 ];
 
-const OPS: Record<ConditionField, { key: ConditionOp; label: string }[]> = {
-  amount: [
-    { key: "gt", label: "Greater than" },
-    { key: "lt", label: "Less than" },
-    { key: "gte", label: "≥" },
-    { key: "lte", label: "≤" },
-    { key: "between", label: "Between" },
-  ],
-  merchant: [
-    { key: "eq", label: "Is" },
-    { key: "contains", label: "Contains" },
-    { key: "starts_with", label: "Starts with" },
-  ],
-  category: [
-    { key: "eq", label: "Is" },
-    { key: "contains", label: "Contains" },
-  ],
-  date: [
-    { key: "gt", label: "After" },
-    { key: "lt", label: "Before" },
-    { key: "between", label: "Between" },
-  ],
-  risk_score: [
-    { key: "gt", label: "Greater than" },
-    { key: "lt", label: "Less than" },
-    { key: "gte", label: "≥" },
-    { key: "lte", label: "≤" },
-  ],
-  account: [
-    { key: "eq", label: "Is" },
-    { key: "contains", label: "Contains" },
-  ],
+const EMPTY_CONFIG: RuleConfig = {
+  conditions: [{ field: "amount", op: "gt", value: "" }],
+  logic: "and",
+  actions: [{ type: "alert", params: { message: "{merchant} charged ${amount}", severity: "warning" } }],
 };
-
-const SUGGESTIONS = [
-  { label: "Large grocery spender", description: "Flag transactions over $200 at grocery stores", category: "alerts" as RuleCategory, when: "amount > 200 AND category = groceries", then: "Flag for review and send alert" },
-  { label: "Subscription catcher", description: "Detect recurring charges from known merchants", category: "categorization" as RuleCategory, when: "merchant contains monthly OR merchant contains subscription", then: "Categorize as subscription and tag as recurring" },
-  { label: "High-risk blocker", description: "Block transactions with risk score over 80", category: "controls" as RuleCategory, when: "risk_score > 80", then: "Block transaction and notify security team" },
-  { label: "Salary auto-sort", description: "Auto-categorize incoming salary", category: "categorization" as RuleCategory, when: "category = salary AND amount > 1000", then: "Tag as income and alert: funds received" },
-  { label: "Weekend spender alert", description: "Alert on large weekend purchases", category: "alerts" as RuleCategory, when: "amount > 500 AND date between Fri 6PM and Mon 6AM", then: "Send weekend spending alert" },
-  { label: "Rent guard", description: "Protect rent money from accidental spending", category: "controls" as RuleCategory, when: "merchant contains rent OR merchant contains landlord", then: "Require 2FA confirmation" },
-  { label: "Coffee budget", description: "Track all coffee shop spending", category: "categorization" as RuleCategory, when: "merchant contains Starbucks OR merchant contains Costa OR merchant contains Blue Bottle", then: "Categorize as dining/coffee and track monthly total" },
-  { label: "Auto-save roundups", description: "Round up every purchase and save difference", category: "automation" as RuleCategory, when: "amount > 0", then: "Round up to nearest dollar and transfer to savings" },
-];
 
 function RulesPage() {
   const { data: rules = [] } = useRemoteRules();
@@ -123,29 +146,51 @@ function RulesPage() {
   const [showTest, setShowTest] = useState<string | null>(null);
   const [testAmount, setTestAmount] = useState("150");
   const [testMerchant, setTestMerchant] = useState("Amazon");
-  const [testResult, setTestResult] = useState<{ matches: boolean; rule?: RemoteRule } | null>(null);
+  const [testResult, setTestResult] = useState<{ matches: boolean; rule?: RemoteRule; detail?: string } | null>(null);
 
-  const [form, setForm] = useState({
-    when: "", then: "", category: "categorization" as RuleCategory,
-    conditions: [{ field: "amount" as ConditionField, op: "gt" as ConditionOp, value: "", value2: "" }],
-    logic: "and" as "and" | "or",
-  });
+  const [config, setConfig] = useState<RuleConfig>(EMPTY_CONFIG);
+  const [formCategory, setFormCategory] = useState<RuleCategory>("categorization");
+  const [preview, setPreview] = useState<PreviewState | null>(null);
+  const previewRule = usePreviewRule();
+  const { data: goals = [] } = useGoals();
 
-  const valid = form.conditions.some(c => c.value.trim());
+  // Dropdown choices come from the data the user actually has, so a rule can
+  // only ever name a real category, merchant or goal.
+  const builderOptions = useMemo<BuilderOptions>(() => ({
+    categories: [...new Set(transactions.map((t: any) => t.category).filter(Boolean))].sort(),
+    merchants: [...new Set(transactions.map((t: any) => t.merchant).filter(Boolean))].sort().slice(0, 200),
+    accounts: [...new Set(transactions.map((t: any) => t.accountName ?? t.accountId).filter(Boolean))] as string[],
+    goals: goals.map((g: any) => g.name).filter(Boolean),
+  }), [transactions, goals]);
+
+  const configErrors = useMemo(() => validateConfig(config as any), [config]);
+  const valid = configErrors.length === 0;
+  const described = useMemo(() => describeRule(config), [config]);
+
+  const runPreview = useCallback(() => {
+    if (configErrors.length) { setPreview({ errors: configErrors }); return; }
+    setPreview({ loading: true });
+    previewRule.mutate(config, {
+      onSuccess: (r: any) => setPreview(r),
+      onError: (e) => setPreview({ errors: [(e as Error).message] }),
+    });
+  }, [config, configErrors, previewRule]);
 
   const enhanced = useMemo((): RuleWithMeta[] => {
     return rules.map((r, i) => {
+      // A configured rule states its own group; text sniffing is only the
+      // fallback for rows created before the engine existed.
       let category: RuleCategory = "categorization";
-      const wt = r.when.toLowerCase();
-      const th = r.then.toLowerCase();
-      if (th.includes("alert") || th.includes("notify") || th.includes("flag")) category = "alerts";
-      else if (th.includes("transfer") || th.includes("move") || th.includes("save") || th.includes("invest") || th.includes("schedule")) category = "automation";
-      else if (th.includes("block") || th.includes("2fa") || th.includes("confirm") || th.includes("require")) category = "controls";
-      return {
-        ...r, category, priority: i,
-        conditions: [{ field: "amount" as ConditionField, op: "gt" as ConditionOp, value: r.when }],
-        logic: "and" as "and" | "or",
-      };
+      const group = r.config?.actions?.[0] ? actionSpec(r.config.actions[0].type)?.group : undefined;
+      if (group) {
+        category = group as RuleCategory;
+      } else {
+        const th = r.then.toLowerCase();
+        if (th.includes("alert") || th.includes("notify") || th.includes("flag")) category = "alerts";
+        else if (th.includes("transfer") || th.includes("move") || th.includes("save") || th.includes("invest") || th.includes("schedule")) category = "automation";
+        else if (th.includes("block") || th.includes("2fa") || th.includes("confirm") || th.includes("require")) category = "controls";
+      }
+      return { ...r, category, priority: i };
     });
   }, [rules]);
 
@@ -169,32 +214,16 @@ function RulesPage() {
     return { total: rules.length, active, ...byCat } as Record<string, number>;
   }, [rules, enhanced]);
 
-  const addCondition = () => {
-    setForm(prev => ({ ...prev, conditions: [...prev.conditions, { field: "amount" as ConditionField, op: "gt" as ConditionOp, value: "", value2: "" }] }));
-  };
-
-  const updateCondition = (index: number, patch: Partial<Condition>) => {
-    setForm(prev => {
-      const next = [...prev.conditions];
-      next[index] = { ...next[index], ...patch };
-      return { ...prev, conditions: next };
-    });
-  };
-
-  const removeCondition = (index: number) => {
-    setForm(prev => ({ ...prev, conditions: prev.conditions.filter((_, i) => i !== index) }));
-  };
-
   const submit = () => {
     if (!valid) return;
-    const whenStr = form.conditions.map(c => `${c.field} ${c.op} ${c.value}${c.op === "between" && c.value2 ? ` ${c.value2}` : ""}`).join(` ${form.logic} `);
-    const thenStr = "Apply rule action";
+    const { when, then } = described;
     createRule.mutate(
-      { when: whenStr, then: thenStr },
+      { when, then, config },
       {
         onSuccess: () => {
-          toast.success("Rule created");
-          setForm({ when: "", then: "", category: "categorization", conditions: [{ field: "amount" as ConditionField, op: "gt" as ConditionOp, value: "", value2: "" }], logic: "and" });
+          toast.success("Rule created and live");
+          setConfig(EMPTY_CONFIG);
+          setPreview(null);
           setShowForm(false);
         },
         onError: (e) => toast.error(`Could not create rule: ${(e as Error).message}`),
@@ -203,8 +232,9 @@ function RulesPage() {
   };
 
   const applySuggestion = useCallback((s: typeof SUGGESTIONS[0]) => {
+    const { when, then } = describeRule(s.config);
     createRule.mutate(
-      { when: s.when, then: s.then },
+      { when, then, config: s.config },
       {
         onSuccess: () => {
           toast.success(`"${s.label}" rule created`);
@@ -215,18 +245,34 @@ function RulesPage() {
     );
   }, [createRule]);
 
+  /**
+   * Runs the rule's real config against a made-up transaction through the same
+   * engine that evaluates it in production — so the answer here is the answer
+   * you get later, not a guess from reading the summary text.
+   */
   const runTest = (r: RemoteRule) => {
     const amt = parseFloat(testAmount);
     if (isNaN(amt)) { toast.error("Enter a valid test amount"); return; }
-    const merchant = testMerchant.toLowerCase();
-    const when = r.when.toLowerCase();
-
-    let matches = false;
-    if (when.includes(">") && amt > parseFloat(when.split(">")[1]?.trim() ?? "0")) matches = true;
-    else if (when.includes("contains") && merchant.includes(when.split("contains")[1]?.trim()?.replace(/'/g, "") ?? "")) matches = true;
-    else if (when.includes("=") && merchant.includes(when.split("=")[1]?.trim() ?? "")) matches = true;
-
-    setTestResult({ matches, rule: r });
+    if (!r.config) {
+      setTestResult({ matches: false, rule: r, detail: "This rule predates the engine and has no conditions to evaluate. Re-create it to make it testable." });
+      return;
+    }
+    const sample = {
+      date: new Date().toISOString(),
+      merchant: testMerchant,
+      amount: -Math.abs(amt),
+      category: builderOptions.categories?.[0] ?? "shopping",
+      risk: 0,
+    };
+    const plan = planRule(r.config, [sample]);
+    const matches = plan.matchCount > 0;
+    setTestResult({
+      matches,
+      rule: r,
+      detail: matches
+        ? plan.effects.map(e => e.summary).join("; ") || "matches, no action configured"
+        : `does not satisfy: ${r.when}`,
+    });
     toast.success(matches ? "Rule matches the test transaction" : "Rule does not match");
   };
 
@@ -381,8 +427,8 @@ function RulesPage() {
                     <div className={cn("flex items-center gap-2 px-3 py-2 rounded-lg text-xs", testResult.matches ? "bg-success/10 text-success" : "bg-muted text-muted-foreground")}>
                       {testResult.matches ? <CheckCircle2 className="size-3.5" /> : <X className="size-3.5" />}
                       {testResult.matches
-                        ? `Transaction matches — action "${r.then}" would execute`
-                        : "Transaction does NOT match this rule"}
+                        ? `Matches — would ${testResult.detail ?? r.then}`
+                        : testResult.detail ?? "Transaction does NOT match this rule"}
                     </div>
                   )}
                 </div>
@@ -394,9 +440,9 @@ function RulesPage() {
 
       {showForm && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setShowForm(false)}>
-          <div className="w-full max-w-lg bg-card border border-border rounded-2xl p-6 shadow-xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+          <div className="w-full max-w-2xl bg-card border border-border rounded-2xl p-6 shadow-xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-bold font-display">Create advanced rule</h2>
+              <h2 className="text-lg font-bold font-display">Create a rule</h2>
               <button onClick={() => setShowForm(false)} className="size-8 rounded-lg hover:bg-muted grid place-items-center"><X className="size-4" /></button>
             </div>
 
@@ -407,8 +453,8 @@ function RulesPage() {
                   {(["categorization", "alerts", "automation", "controls"] as RuleCategory[]).map(c => {
                     const Icon = CATEGORIES.find(cat => cat.key === c)!.icon;
                     return (
-                      <button key={c} onClick={() => setForm({ ...form, category: c })}
-                        className={cn("flex-1 flex flex-col items-center gap-1 py-2.5 rounded-lg border text-[11px] font-semibold transition-all", form.category === c ? "bg-primary/5 border-primary text-primary" : "bg-muted border-border text-muted-foreground hover:border-primary/40")}>
+                      <button key={c} onClick={() => setFormCategory(c)}
+                        className={cn("flex-1 flex flex-col items-center gap-1 py-2.5 rounded-lg border text-[11px] font-semibold transition-all", formCategory === c ? "bg-primary/5 border-primary text-primary" : "bg-muted border-border text-muted-foreground hover:border-primary/40")}>
                         <Icon className="size-4" />
                         {c}
                       </button>
@@ -418,54 +464,43 @@ function RulesPage() {
               </label>
 
               <div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-semibold text-foreground">Conditions</span>
-                  <button onClick={addCondition} className="text-[11px] text-primary font-semibold hover:underline">+ Add condition</button>
-                </div>
-
-                <div className="space-y-2">
-                  {form.conditions.map((cond, i) => (
-                    <div key={i} className="flex items-start gap-2 p-3 rounded-xl bg-muted/30 border border-border">
-                      <div className="flex flex-col gap-1.5 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <select value={cond.field} onChange={e => updateCondition(i, { field: e.target.value as ConditionField, op: "gt" as ConditionOp, value: "" })}
-                            className="flex-1 h-8 px-2 rounded-lg bg-muted border border-border text-[11px] outline-none focus:border-primary appearance-none">
-                            {FIELDS.map(f => <option key={f.key} value={f.key}>{f.label}</option>)}
-                          </select>
-                          <span className="text-[10px] text-muted-foreground font-semibold uppercase">{i > 0 ? form.logic : ""}</span>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <select value={cond.op} onChange={e => updateCondition(i, { op: e.target.value as ConditionOp })}
-                            className="flex-1 h-8 px-2 rounded-lg bg-muted border border-border text-[11px] outline-none focus:border-primary appearance-none">
-                            {OPS[cond.field].map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
-                          </select>
-                          <input value={cond.value} onChange={e => updateCondition(i, { value: e.target.value })} placeholder="Value"
-                            className="flex-1 h-8 px-2 rounded-lg bg-muted border border-border text-[11px] outline-none focus:border-primary" />
-                          {cond.op === "between" && (
-                            <input value={cond.value2 ?? ""} onChange={e => updateCondition(i, { value2: e.target.value })} placeholder="and"
-                              className="flex-1 h-8 px-2 rounded-lg bg-muted border border-border text-[11px] outline-none focus:border-primary" />
-                          )}
-                        </div>
-                      </div>
-                      {form.conditions.length > 1 && (
-                        <button onClick={() => removeCondition(i)} className="size-7 rounded-lg hover:bg-destructive/10 hover:text-destructive grid place-items-center text-muted-foreground shrink-0 mt-0.5">
-                          <X className="size-3" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-
-                {form.conditions.length > 1 && (
-                  <div className="flex items-center gap-2 mt-2">
-                    <span className="text-[11px] text-muted-foreground">Match:</span>
-                    <button onClick={() => setForm({ ...form, logic: "and" })}
-                      className={cn("px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-all", form.logic === "and" ? "bg-primary text-primary-foreground border-primary" : "bg-muted border-border")}>ALL (AND)</button>
-                    <button onClick={() => setForm({ ...form, logic: "or" })}
-                      className={cn("px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-all", form.logic === "or" ? "bg-primary text-primary-foreground border-primary" : "bg-muted border-border")}>ANY (OR)</button>
-                  </div>
-                )}
+                <p className="text-xs font-semibold text-foreground mb-2">
+                  <span className="text-primary">IF</span> these conditions match
+                </p>
+                <ConditionRows
+                  conditions={config.conditions}
+                  logic={config.logic}
+                  onChange={(conditions) => { setConfig(c => ({ ...c, conditions })); setPreview(null); }}
+                  onLogicChange={(logic) => { setConfig(c => ({ ...c, logic })); setPreview(null); }}
+                  options={builderOptions}
+                />
               </div>
+
+              <div>
+                <p className="text-xs font-semibold text-foreground mb-2">
+                  <span className="text-accent-foreground">THEN</span> do this
+                </p>
+                <ActionRows
+                  actions={config.actions}
+                  onChange={(actions) => { setConfig(c => ({ ...c, actions })); setPreview(null); }}
+                  options={builderOptions}
+                />
+              </div>
+
+              <BuilderPreview preview={preview} onRun={runPreview} />
+
+              <div className="px-3 py-2.5 rounded-xl bg-muted/50 border border-border">
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  <span className="text-primary font-bold">IF</span> {described.when}{" "}
+                  <span className="text-accent-foreground font-bold">THEN</span> {described.then}
+                </p>
+              </div>
+
+              {configErrors.length > 0 && (
+                <div className="space-y-1">
+                  {configErrors.map((e, i) => <p key={i} className="text-[11px] text-destructive">{e}</p>)}
+                </div>
+              )}
 
               <button onClick={submit} disabled={!valid || createRule.isPending}
                 className="w-full h-10 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:opacity-90 disabled:opacity-50 inline-flex items-center justify-center gap-2">
@@ -488,7 +523,8 @@ function RulesPage() {
             </div>
             <div className="grid sm:grid-cols-2 gap-3">
               {SUGGESTIONS.map(s => {
-                const used = rules.some(r => r.when === s.when);
+                const summary = describeRule(s.config);
+                const used = rules.some(r => r.when === summary.when);
                 return (
                   <button key={s.label} onClick={() => !used && applySuggestion(s)} disabled={used}
                     className={cn("p-4 rounded-xl border text-left transition-all hover:border-primary/50", used ? "border-border opacity-40 cursor-not-allowed" : "border-border bg-muted/30 hover:bg-muted/50")}>
@@ -508,7 +544,7 @@ function RulesPage() {
                     </div>
                     <div className="mt-3 px-3 py-2 rounded-lg bg-muted border border-border">
                       <p className="text-[10px] leading-relaxed text-muted-foreground">
-                        <span className="text-primary font-bold">IF</span> {s.when} <span className="text-accent-foreground font-bold">THEN</span> {s.then}
+                        <span className="text-primary font-bold">IF</span> {summary.when} <span className="text-accent-foreground font-bold">THEN</span> {summary.then}
                       </p>
                     </div>
                   </button>
