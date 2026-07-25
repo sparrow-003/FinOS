@@ -1,12 +1,14 @@
-import { Link, useRouterState } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   Bell,
   Command,
   LayoutDashboard,
   LineChart,
+  LogOut,
   Menu,
   MessageSquare,
   Moon,
+  PieChart,
   Search,
   Shield,
   Sparkles,
@@ -16,21 +18,31 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
+import { getSession, signOut } from "@/lib/session";
 
 const NAV = [
-  { to: "/",          label: "Command",     icon: LayoutDashboard, group: "overview" },
-  { to: "/accounts",  label: "Accounts",    icon: Wallet,          group: "overview" },
-  { to: "/shield",    label: "ScamShield",  icon: Shield,          group: "intelligence" },
-  { to: "/twin",      label: "Financial Twin", icon: LineChart,    group: "intelligence" },
-  { to: "/workflows", label: "Workflows",   icon: Workflow,        group: "automation" },
-  { to: "/copilot",   label: "Copilot",     icon: MessageSquare,   group: "automation" },
+  { to: "/dashboard", label: "Command",         icon: LayoutDashboard, group: "overview" },
+  { to: "/accounts",  label: "Accounts",        icon: Wallet,          group: "overview" },
+  { to: "/insights",  label: "Insights",        icon: PieChart,        group: "overview" },
+  { to: "/shield",    label: "ScamShield",      icon: Shield,          group: "intelligence" },
+  { to: "/twin",      label: "Financial Twin",  icon: LineChart,       group: "intelligence" },
+  { to: "/workflows", label: "Workflows",       icon: Workflow,        group: "automation" },
+  { to: "/copilot",   label: "Copilot",         icon: MessageSquare,   group: "automation" },
 ] as const;
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = useRouterState({ select: (r) => r.location.pathname });
+  const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [dark, setDark] = useState(false);
+  const session = getSession();
+  const initials = (session?.name ?? "JD").split(" ").map((s) => s[0]).slice(0, 2).join("").toUpperCase();
+
+  function handleSignOut() {
+    signOut();
+    navigate({ to: "/login" });
+  }
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -129,22 +141,30 @@ export function AppShell({ children }: { children: ReactNode }) {
           ))}
         </nav>
 
-        <div className="p-3 border-t border-sidebar-border">
+        <div className="p-3 border-t border-sidebar-border space-y-2">
           {!collapsed ? (
             <div className="p-3 rounded-xl bg-muted/60 border border-border">
               <div className="flex items-center gap-2 mb-1">
                 <Sparkles className="size-3.5 text-accent shrink-0" />
-                <p className="text-xs font-semibold truncate">Acme Holdings</p>
+                <p className="text-xs font-semibold truncate">{session?.name ?? "Acme Holdings"}</p>
               </div>
-              <p className="text-[11px] text-muted-foreground">3 accounts synced · just now</p>
+              <p className="text-[11px] text-muted-foreground truncate">{session?.email ?? "3 accounts synced"}</p>
             </div>
           ) : (
             <div className="grid place-items-center py-2">
               <div className="size-8 rounded-full gradient-primary grid place-items-center text-primary-foreground text-[11px] font-bold">
-                A
+                {initials}
               </div>
             </div>
           )}
+          <button
+            onClick={handleSignOut}
+            className={"w-full flex items-center gap-2 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors " + (collapsed ? "justify-center px-2 py-2" : "px-3 py-2")}
+            aria-label="Sign out"
+          >
+            <LogOut className="size-4 shrink-0" />
+            {!collapsed && <span>Sign out</span>}
+          </button>
         </div>
       </aside>
 
@@ -193,15 +213,15 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Bell className="size-4" />
               <span className="absolute top-2 right-2 size-1.5 rounded-full bg-accent animate-pulse-ring" />
             </button>
-            <div className="ml-1 flex items-center gap-2 pl-2 sm:pl-3 border-l border-border">
+            <button onClick={handleSignOut} className="ml-1 flex items-center gap-2 pl-2 sm:pl-3 border-l border-border group" aria-label="Sign out">
               <div className="size-8 rounded-full gradient-primary grid place-items-center text-primary-foreground text-xs font-bold shrink-0">
-                JD
+                {initials}
               </div>
-              <div className="hidden xl:block text-xs leading-tight">
-                <p className="font-semibold">Jamie Doe</p>
-                <p className="text-muted-foreground">Founder · Acme</p>
+              <div className="hidden xl:block text-xs leading-tight text-left">
+                <p className="font-semibold group-hover:text-primary transition-colors">{session?.name ?? "Guest"}</p>
+                <p className="text-muted-foreground truncate max-w-[140px]">{session?.email ?? "Sign in"}</p>
               </div>
-            </div>
+            </button>
           </div>
         </header>
 
