@@ -4,6 +4,7 @@ import {
   Command,
   LayoutDashboard,
   LineChart,
+  Menu,
   MessageSquare,
   Moon,
   Search,
@@ -12,6 +13,7 @@ import {
   Sun,
   Wallet,
   Workflow,
+  X,
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -27,19 +29,43 @@ const NAV = [
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = useRouterState({ select: (r) => r.location.pathname });
   const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
   const [dark, setDark] = useState(false);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
   }, [dark]);
 
+  // Close mobile drawer on route change
+  useEffect(() => { setMobileOpen(false); }, [pathname]);
+
+  // Lock body scroll when drawer open
+  useEffect(() => {
+    if (mobileOpen) {
+      document.body.style.overflow = "hidden";
+      return () => { document.body.style.overflow = ""; };
+    }
+  }, [mobileOpen]);
+
+  const sidebarWidth = collapsed ? "md:w-[80px]" : "md:w-[280px]";
+
   return (
     <div className="min-h-screen flex w-full bg-background text-foreground">
+      {/* Mobile overlay */}
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm md:hidden animate-fade-in"
+          onClick={() => setMobileOpen(false)}
+        />
+      )}
+
       {/* Sidebar */}
       <aside
         className={
-          "flex flex-col shrink-0 border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] duration-300 ease-out " +
-          (collapsed ? "w-[80px]" : "w-[280px]")
+          "fixed md:sticky top-0 left-0 z-50 h-screen flex flex-col shrink-0 border-r border-sidebar-border bg-sidebar text-sidebar-foreground " +
+          "transition-transform md:transition-[width] duration-300 ease-out w-[280px] " +
+          sidebarWidth + " " +
+          (mobileOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0")
         }
       >
         <div className="h-16 flex items-center gap-3 px-5 border-b border-sidebar-border">
@@ -47,8 +73,8 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Command className="size-4 text-primary-foreground" strokeWidth={2.25} />
           </div>
           {!collapsed && (
-            <div className="animate-fade-in">
-              <div className="text-sm font-bold font-display tracking-tight leading-none">
+            <div className="animate-fade-in min-w-0 flex-1">
+              <div className="text-sm font-bold font-display tracking-tight leading-none truncate">
                 SOICA <span className="text-primary">finOS</span>
               </div>
               <div className="text-[10px] uppercase tracking-widest text-muted-foreground mt-1">
@@ -56,9 +82,16 @@ export function AppShell({ children }: { children: ReactNode }) {
               </div>
             </div>
           )}
+          <button
+            onClick={() => setMobileOpen(false)}
+            className="md:hidden size-8 rounded-lg hover:bg-muted grid place-items-center text-muted-foreground"
+            aria-label="Close menu"
+          >
+            <X className="size-4" />
+          </button>
         </div>
 
-        <nav className="flex-1 px-3 py-4 space-y-6 overflow-y-auto">
+        <nav className="flex-1 px-3 py-4 space-y-6 overflow-y-auto overscroll-contain">
           {(["overview", "intelligence", "automation"] as const).map((group) => (
             <div key={group}>
               {!collapsed && (
@@ -74,10 +107,10 @@ export function AppShell({ children }: { children: ReactNode }) {
                       key={to}
                       to={to}
                       className={
-                        "group flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150 " +
+                        "group flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 " +
                         (active
                           ? "bg-primary/10 text-primary shadow-glow"
-                          : "text-muted-foreground hover:bg-muted hover:text-foreground")
+                          : "text-muted-foreground hover:bg-muted hover:text-foreground active:scale-[0.98]")
                       }
                     >
                       <Icon
@@ -100,8 +133,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           {!collapsed ? (
             <div className="p-3 rounded-xl bg-muted/60 border border-border">
               <div className="flex items-center gap-2 mb-1">
-                <Sparkles className="size-3.5 text-accent" />
-                <p className="text-xs font-semibold">Acme Holdings</p>
+                <Sparkles className="size-3.5 text-accent shrink-0" />
+                <p className="text-xs font-semibold truncate">Acme Holdings</p>
               </div>
               <p className="text-[11px] text-muted-foreground">3 accounts synced · just now</p>
             </div>
@@ -116,11 +149,18 @@ export function AppShell({ children }: { children: ReactNode }) {
       </aside>
 
       {/* Main column */}
-      <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-16 shrink-0 border-b border-border bg-background/80 backdrop-blur-md sticky top-0 z-30 flex items-center gap-3 px-6">
+      <div className="flex-1 flex flex-col min-w-0 w-full">
+        <header className="h-16 shrink-0 border-b border-border bg-background/80 backdrop-blur-md sticky top-0 z-30 flex items-center gap-2 sm:gap-3 px-3 sm:px-6">
+          <button
+            onClick={() => setMobileOpen(true)}
+            className="md:hidden size-9 rounded-lg hover:bg-muted grid place-items-center text-muted-foreground hover:text-foreground transition-colors shrink-0"
+            aria-label="Open menu"
+          >
+            <Menu className="size-5" />
+          </button>
           <button
             onClick={() => setCollapsed((c) => !c)}
-            className="size-9 rounded-lg hover:bg-muted grid place-items-center text-muted-foreground hover:text-foreground transition-colors"
+            className="hidden md:grid size-9 rounded-lg hover:bg-muted place-items-center text-muted-foreground hover:text-foreground transition-colors shrink-0"
             aria-label="Toggle sidebar"
           >
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
@@ -129,19 +169,19 @@ export function AppShell({ children }: { children: ReactNode }) {
             </svg>
           </button>
 
-          <div className="relative flex-1 max-w-md">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+          <div className="relative flex-1 min-w-0 max-w-md">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
             <input
               type="text"
-              placeholder="Search transactions, vendors, workflows…"
-              className="w-full h-9 pl-9 pr-16 rounded-lg bg-muted/60 border border-transparent hover:border-border focus:border-primary focus:bg-background focus:outline-none focus:shadow-glow text-sm transition-all"
+              placeholder="Search…"
+              className="w-full h-9 pl-9 pr-3 sm:pr-16 rounded-lg bg-muted/60 border border-transparent hover:border-border focus:border-primary focus:bg-background focus:outline-none focus:shadow-glow text-sm transition-all"
             />
-            <kbd className="absolute right-3 top-1/2 -translate-y-1/2 hidden md:inline-flex items-center px-1.5 h-5 rounded border border-border bg-background text-[10px] font-mono text-muted-foreground">
+            <kbd className="absolute right-3 top-1/2 -translate-y-1/2 hidden lg:inline-flex items-center px-1.5 h-5 rounded border border-border bg-background text-[10px] font-mono text-muted-foreground">
               ⌘K
             </kbd>
           </div>
 
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex items-center gap-1 sm:gap-2 shrink-0">
             <button
               onClick={() => setDark((d) => !d)}
               className="size-9 rounded-lg hover:bg-muted grid place-items-center text-muted-foreground hover:text-foreground transition-colors"
@@ -149,15 +189,15 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
             </button>
-            <button className="size-9 rounded-lg hover:bg-muted grid place-items-center text-muted-foreground hover:text-foreground transition-colors relative">
+            <button className="size-9 rounded-lg hover:bg-muted grid place-items-center text-muted-foreground hover:text-foreground transition-colors relative" aria-label="Notifications">
               <Bell className="size-4" />
               <span className="absolute top-2 right-2 size-1.5 rounded-full bg-accent animate-pulse-ring" />
             </button>
-            <div className="ml-1 flex items-center gap-2 pl-3 border-l border-border">
-              <div className="size-8 rounded-full gradient-primary grid place-items-center text-primary-foreground text-xs font-bold">
+            <div className="ml-1 flex items-center gap-2 pl-2 sm:pl-3 border-l border-border">
+              <div className="size-8 rounded-full gradient-primary grid place-items-center text-primary-foreground text-xs font-bold shrink-0">
                 JD
               </div>
-              <div className="hidden lg:block text-xs leading-tight">
+              <div className="hidden xl:block text-xs leading-tight">
                 <p className="font-semibold">Jamie Doe</p>
                 <p className="text-muted-foreground">Founder · Acme</p>
               </div>
