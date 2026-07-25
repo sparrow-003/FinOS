@@ -1,12 +1,14 @@
-import { Link, useRouterState } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   Bell,
   Command,
   LayoutDashboard,
   LineChart,
+  LogOut,
   Menu,
   MessageSquare,
   Moon,
+  PieChart,
   Search,
   Shield,
   Sparkles,
@@ -16,14 +18,16 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
+import { getSession, signOut } from "@/lib/session";
 
 const NAV = [
-  { to: "/",          label: "Command",     icon: LayoutDashboard, group: "overview" },
-  { to: "/accounts",  label: "Accounts",    icon: Wallet,          group: "overview" },
-  { to: "/shield",    label: "ScamShield",  icon: Shield,          group: "intelligence" },
-  { to: "/twin",      label: "Financial Twin", icon: LineChart,    group: "intelligence" },
-  { to: "/workflows", label: "Workflows",   icon: Workflow,        group: "automation" },
-  { to: "/copilot",   label: "Copilot",     icon: MessageSquare,   group: "automation" },
+  { to: "/dashboard", label: "Command",         icon: LayoutDashboard, group: "overview" },
+  { to: "/accounts",  label: "Accounts",        icon: Wallet,          group: "overview" },
+  { to: "/insights",  label: "Insights",        icon: PieChart,        group: "overview" },
+  { to: "/shield",    label: "ScamShield",      icon: Shield,          group: "intelligence" },
+  { to: "/twin",      label: "Financial Twin",  icon: LineChart,       group: "intelligence" },
+  { to: "/workflows", label: "Workflows",       icon: Workflow,        group: "automation" },
+  { to: "/copilot",   label: "Copilot",         icon: MessageSquare,   group: "automation" },
 ] as const;
 
 export function AppShell({ children }: { children: ReactNode }) {
