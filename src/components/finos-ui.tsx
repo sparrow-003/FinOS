@@ -15,7 +15,7 @@ export function AnimatedNumber({
 }) {
   const [display, setDisplay] = useState(value);
   const from = useRef(value);
-  const raf = useRef<number>();
+  const raf = useRef<number | null>(null);
 
   useEffect(() => {
     const start = performance.now();
