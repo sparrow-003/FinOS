@@ -215,7 +215,7 @@ function Command() {
                 <XAxis type="number" hide />
                 <YAxis
                   dataKey="category" type="category" width={68}
-                  tick={{ fill: "hsl(240 5% 46%)", fontSize: 11, textTransform: "capitalize" }}
+                  tick={{ fill: "hsl(240 5% 46%)", fontSize: 11 }}
                   axisLine={false} tickLine={false}
                 />
                 <Tooltip
