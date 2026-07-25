@@ -141,22 +141,30 @@ export function AppShell({ children }: { children: ReactNode }) {
           ))}
         </nav>
 
-        <div className="p-3 border-t border-sidebar-border">
+        <div className="p-3 border-t border-sidebar-border space-y-2">
           {!collapsed ? (
             <div className="p-3 rounded-xl bg-muted/60 border border-border">
               <div className="flex items-center gap-2 mb-1">
                 <Sparkles className="size-3.5 text-accent shrink-0" />
-                <p className="text-xs font-semibold truncate">Acme Holdings</p>
+                <p className="text-xs font-semibold truncate">{session?.name ?? "Acme Holdings"}</p>
               </div>
-              <p className="text-[11px] text-muted-foreground">3 accounts synced · just now</p>
+              <p className="text-[11px] text-muted-foreground truncate">{session?.email ?? "3 accounts synced"}</p>
             </div>
           ) : (
             <div className="grid place-items-center py-2">
               <div className="size-8 rounded-full gradient-primary grid place-items-center text-primary-foreground text-[11px] font-bold">
-                A
+                {initials}
               </div>
             </div>
           )}
+          <button
+            onClick={handleSignOut}
+            className={"w-full flex items-center gap-2 rounded-lg text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors " + (collapsed ? "justify-center px-2 py-2" : "px-3 py-2")}
+            aria-label="Sign out"
+          >
+            <LogOut className="size-4 shrink-0" />
+            {!collapsed && <span>Sign out</span>}
+          </button>
         </div>
       </aside>
 
