@@ -117,15 +117,48 @@ export async function callOpenRouter(
   messages: OpenRouterMessage[],
   options?: CallOptions,
 ): Promise<LLMResult> {
+  // Automatic free-model fallback: rate limits or transient upstream errors on
+  // free tiers switch to the next model in the ladder without breaking the chat.
+  const primary = options?.model ?? DEFAULT_MODEL;
+  const isFree = primary.endsWith(":free") || primary === "openrouter/auto";
+  const ladder = isFree
+    ? [primary, ...FREE_MODEL_FALLBACKS.filter((m) => m !== primary)]
+    : [primary];
+
+  let lastError: unknown;
+  for (const model of ladder) {
+    try {
+      return await callOnce(apiKey, messages, { ...options, model });
+    } catch (e) {
+      const err = e as Error;
+      if (err.name === "AbortError") throw err;
+      const msg = err.message || "";
+      const retriable = /\b(429|402|503|502|rate|quota|temporar|overload|upstream)\b/i.test(msg);
+      lastError = err;
+      if (!retriable) throw err;
+      console.warn(`[openrouter] ${model} failed (${msg}); trying next free model`);
+    }
+  }
+  throw (lastError as Error) ?? new Error("All models failed");
+}
+
+async function callOnce(
+  apiKey: string,
+  messages: OpenRouterMessage[],
+  options: CallOptions,
+): Promise<LLMResult> {
   // Streaming is what makes the answer feel instant: the first words land in a few
   // hundred milliseconds instead of after the whole completion.
-  if (options?.onToken) {
+  if (options.onToken) {
     try {
       return await streamOpenRouter(apiKey, messages, options);
     } catch (e) {
-      // A model or proxy that rejects `stream: true` shouldn't break the chat.
       if ((e as Error).name === "AbortError") throw e;
-      console.warn("[openrouter] streaming unavailable, falling back to a single response:", (e as Error).message);
+      // Only fall back to non-streaming for stream-protocol failures; propagate
+      // real API errors (429/402/etc.) so the model-ladder can advance.
+      const msg = (e as Error).message || "";
+      if (/\b(429|402|503|502|rate|quota|temporar|overload|upstream|api error)\b/i.test(msg)) throw e;
+      console.warn("[openrouter] streaming unavailable, falling back to a single response:", msg);
     }
   }
 
@@ -133,7 +166,7 @@ export async function callOpenRouter(
     method: "POST",
     headers: headers(apiKey),
     body: JSON.stringify(requestBody(messages, options, false)),
-    signal: options?.signal,
+    signal: options.signal,
   });
   if (!res.ok) await failure(res);
 
@@ -153,7 +186,7 @@ export async function callOpenRouter(
   }
 
   const content = choice.message.content ?? "";
-  options?.onToken?.(content, content);
+  options.onToken?.(content, content);
   return { type: "text", content };
 }
 
