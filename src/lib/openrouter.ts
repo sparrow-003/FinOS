@@ -1,6 +1,16 @@
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const DEFAULT_MODEL = "google/gemini-2.0-flash-exp:free";
 
+/** Ordered list of free models the client falls back to when the primary is rate-limited or errors. */
+export const FREE_MODEL_FALLBACKS = [
+  "google/gemini-2.0-flash-exp:free",
+  "meta-llama/llama-3.3-70b-instruct:free",
+  "deepseek/deepseek-chat-v3.1:free",
+  "meta-llama/llama-3.1-8b-instruct:free",
+  "mistralai/mistral-7b-instruct:free",
+  "openrouter/auto",
+];
+
 import type { AIResponse, ChartSpec, MetricSpec } from "@/lib/chat-engine";
 
 export type OpenRouterMessage = {
