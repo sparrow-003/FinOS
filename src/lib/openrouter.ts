@@ -441,6 +441,8 @@ export function parseAIResponse(raw: string): AIResponse | null {
       const result: AIResponse = { text: parsed.text };
       if (Array.isArray(parsed.metrics)) result.metrics = parsed.metrics;
       if (Array.isArray(parsed.charts)) result.charts = parsed.charts;
+      if (Array.isArray(parsed.tables)) result.tables = parsed.tables;
+      if (Array.isArray(parsed.actions)) result.actions = parsed.actions;
       if (Array.isArray(parsed.transactions)) result.transactions = parsed.transactions;
       if (parsed.diagram) result.diagram = parsed.diagram;
       if (parsed.insight) result.insight = parsed.insight;
