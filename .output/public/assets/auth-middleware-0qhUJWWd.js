@@ -1,0 +1,1 @@
+import{xt as e}from"./index-zmelyIAD.js";var t=e({type:`function`});export{t};

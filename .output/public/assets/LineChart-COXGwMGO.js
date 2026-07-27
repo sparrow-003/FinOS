@@ -1,0 +1,1 @@
+import{i as e,n as t,p as n,r}from"./AreaChart-CgttwXum.js";import{t as i}from"./Line-qvvPhb-t.js";var a=t({chartName:`LineChart`,GraphicalChild:i,axisComponents:[{axisType:`xAxis`,AxisComp:e},{axisType:`yAxis`,AxisComp:r}],formatAxisMap:n});export{a as t};
