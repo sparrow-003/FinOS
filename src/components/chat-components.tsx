@@ -45,7 +45,7 @@ import {
 } from "lucide-react";
 import { AnimatedNumber } from "@/components/finos-ui";
 import { currency, riskLevel, categoryColor, type Category } from "@/lib/finos-data";
-import type { AIResponse, ChartSpec, MetricSpec } from "@/lib/chat-engine";
+import type { AIResponse, ChartSpec, MetricSpec, TableSpec, ActionSpec } from "@/lib/chat-engine";
 import { cn } from "@/lib/utils";
 
 // ---------------------------------------------------------------------------
