@@ -26,10 +26,29 @@ export type MetricSpec = {
   format?: "currency" | "percent" | "number";
 };
 
+export type TableSpec = {
+  title?: string;
+  columns: { key: string; label: string; align?: "left" | "right" | "center"; format?: "currency" | "percent" | "number" | "date" | "text" }[];
+  rows: Record<string, unknown>[];
+  footer?: Record<string, unknown>;
+};
+
+export type ActionSpec = {
+  label: string;
+  /** Route to open, e.g. "/budget" */
+  href?: string;
+  /** Message to send back into chat when clicked. */
+  ask?: string;
+  variant?: "primary" | "secondary" | "danger";
+  icon?: string;
+};
+
 export type AIResponse = {
   text: string;
   charts?: ChartSpec[];
   metrics?: MetricSpec[];
+  tables?: TableSpec[];
+  actions?: ActionSpec[];
   transactions?: {
     id: string;
     merchant: string;
@@ -50,6 +69,7 @@ export type AIResponse = {
     body: string;
   };
 };
+
 
 // ---------------------------------------------------------------------------
 // Color palette
