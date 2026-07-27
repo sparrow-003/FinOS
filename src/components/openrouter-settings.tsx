@@ -17,9 +17,11 @@ const OR_MODEL_KEY = "openrouter_model";
 const DEFAULT_MODEL = "google/gemini-2.0-flash-exp:free";
 
 const FREE_MODELS = [
-  { id: "google/gemini-2.0-flash-exp:free", label: "Gemini 2.0 Flash (Recommended)" },
-  { id: "meta-llama/llama-3.1-8b-instruct:free", label: "Llama 3.1 8B" },
-  { id: "mistralai/mistral-7b-instruct:free", label: "Mistral 7B" },
+  { id: "google/gemini-2.0-flash-exp:free", label: "Gemini 2.0 Flash · free (recommended)" },
+  { id: "meta-llama/llama-3.3-70b-instruct:free", label: "Llama 3.3 70B · free" },
+  { id: "deepseek/deepseek-chat-v3.1:free", label: "DeepSeek Chat v3.1 · free" },
+  { id: "meta-llama/llama-3.1-8b-instruct:free", label: "Llama 3.1 8B · free" },
+  { id: "mistralai/mistral-7b-instruct:free", label: "Mistral 7B · free" },
   { id: "openrouter/auto", label: "Auto (best available)" },
 ];
 

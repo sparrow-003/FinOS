@@ -1,6 +1,16 @@
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const DEFAULT_MODEL = "google/gemini-2.0-flash-exp:free";
 
+/** Ordered list of free models the client falls back to when the primary is rate-limited or errors. */
+export const FREE_MODEL_FALLBACKS = [
+  "google/gemini-2.0-flash-exp:free",
+  "meta-llama/llama-3.3-70b-instruct:free",
+  "deepseek/deepseek-chat-v3.1:free",
+  "meta-llama/llama-3.1-8b-instruct:free",
+  "mistralai/mistral-7b-instruct:free",
+  "openrouter/auto",
+];
+
 import type { AIResponse, ChartSpec, MetricSpec } from "@/lib/chat-engine";
 
 export type OpenRouterMessage = {
@@ -107,15 +117,48 @@ export async function callOpenRouter(
   messages: OpenRouterMessage[],
   options?: CallOptions,
 ): Promise<LLMResult> {
+  // Automatic free-model fallback: rate limits or transient upstream errors on
+  // free tiers switch to the next model in the ladder without breaking the chat.
+  const primary = options?.model ?? DEFAULT_MODEL;
+  const isFree = primary.endsWith(":free") || primary === "openrouter/auto";
+  const ladder = isFree
+    ? [primary, ...FREE_MODEL_FALLBACKS.filter((m) => m !== primary)]
+    : [primary];
+
+  let lastError: unknown;
+  for (const model of ladder) {
+    try {
+      return await callOnce(apiKey, messages, { ...options, model });
+    } catch (e) {
+      const err = e as Error;
+      if (err.name === "AbortError") throw err;
+      const msg = err.message || "";
+      const retriable = /\b(429|402|503|502|rate|quota|temporar|overload|upstream)\b/i.test(msg);
+      lastError = err;
+      if (!retriable) throw err;
+      console.warn(`[openrouter] ${model} failed (${msg}); trying next free model`);
+    }
+  }
+  throw (lastError as Error) ?? new Error("All models failed");
+}
+
+async function callOnce(
+  apiKey: string,
+  messages: OpenRouterMessage[],
+  options: CallOptions,
+): Promise<LLMResult> {
   // Streaming is what makes the answer feel instant: the first words land in a few
   // hundred milliseconds instead of after the whole completion.
-  if (options?.onToken) {
+  if (options.onToken) {
     try {
       return await streamOpenRouter(apiKey, messages, options);
     } catch (e) {
-      // A model or proxy that rejects `stream: true` shouldn't break the chat.
       if ((e as Error).name === "AbortError") throw e;
-      console.warn("[openrouter] streaming unavailable, falling back to a single response:", (e as Error).message);
+      // Only fall back to non-streaming for stream-protocol failures; propagate
+      // real API errors (429/402/etc.) so the model-ladder can advance.
+      const msg = (e as Error).message || "";
+      if (/\b(429|402|503|502|rate|quota|temporar|overload|upstream|api error)\b/i.test(msg)) throw e;
+      console.warn("[openrouter] streaming unavailable, falling back to a single response:", msg);
     }
   }
 
@@ -123,7 +166,7 @@ export async function callOpenRouter(
     method: "POST",
     headers: headers(apiKey),
     body: JSON.stringify(requestBody(messages, options, false)),
-    signal: options?.signal,
+    signal: options.signal,
   });
   if (!res.ok) await failure(res);
 
@@ -143,7 +186,7 @@ export async function callOpenRouter(
   }
 
   const content = choice.message.content ?? "";
-  options?.onToken?.(content, content);
+  options.onToken?.(content, content);
   return { type: "text", content };
 }
 
@@ -299,10 +342,24 @@ export function buildSystemPrompt(context: {
     `{ "text": "natural language reply",`,
     `  "metrics": [{ "label": "...", "value": 123, "format": "currency|percent|number", "icon": "Wallet|TrendingUp|..." }],`,
     `  "charts": [{ "type": "bar|pie|area|line", "title": "...", "data": [...], "xKey": "...", "yKey": "..." }],`,
+    `  "tables": [{ "title": "Top merchants",`,
+    `               "columns": [{ "key": "merchant", "label": "Merchant" },`,
+    `                            { "key": "spend", "label": "Spend", "align": "right", "format": "currency" }],`,
+    `               "rows": [{ "merchant": "Whole Foods", "spend": 340.22 }],`,
+    `               "footer": { "merchant": "Total", "spend": 340.22 } }],`,
+    `  "actions": [{ "label": "Open Budget", "href": "/budget", "variant": "primary" },`,
+    `              { "label": "Cut dining 20%", "ask": "Cut my dining budget by 20%", "variant": "secondary" }],`,
     `  "diagram": { "type": "flow|comparison", "title": "...",`,
     `               "nodes": [{ "id": "a", "label": "Income", "value": "$5,200", "color": "hsl(var(--success))" }],`,
     `               "edges": [{ "from": "a", "to": "b", "label": "62%" }] },`,
     `  "insight": { "type": "tip|warning|achievement", "title": "...", "body": "..." }`,
+    "}",
+    "```",
+    ``,
+    `**Tables — use them for ranked lists.** Top merchants, category leaderboards, subscription rosters, upcoming bills, goal breakdowns, month-by-month rows — anything with 3+ columns of comparable numbers renders best as a table. Prefer a table over prose bullets whenever the answer has repeated fields per row. Use \`format: "currency|percent|date"\` on numeric/date columns and \`align: "right"\` on numbers. Include a \`footer\` row for totals when relevant.`,
+    ``,
+    `**Actions — end substantive answers with one to three actions.** Each action is either a page link (\`href\`) or a one-tap follow-up question (\`ask\`) that gets sent back into the chat when tapped. Examples: {"label":"See fraud page","href":"/fraud"}, {"label":"Set a dining budget of $400","ask":"Set my dining budget to 400"}. Actions are how the user drives the conversation forward without typing.`,
+    ``,
     "}",
     "```",
     ``,
@@ -398,6 +455,8 @@ export function parseAIResponse(raw: string): AIResponse | null {
       const result: AIResponse = { text: parsed.text };
       if (Array.isArray(parsed.metrics)) result.metrics = parsed.metrics;
       if (Array.isArray(parsed.charts)) result.charts = parsed.charts;
+      if (Array.isArray(parsed.tables)) result.tables = parsed.tables;
+      if (Array.isArray(parsed.actions)) result.actions = parsed.actions;
       if (Array.isArray(parsed.transactions)) result.transactions = parsed.transactions;
       if (parsed.diagram) result.diagram = parsed.diagram;
       if (parsed.insight) result.insight = parsed.insight;

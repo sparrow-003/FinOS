@@ -201,6 +201,20 @@ function Assistant() {
     return () => setNavigationHandler(null);
   }, [navigate]);
 
+  // Action buttons inside assistant replies emit this event to feed a
+  // follow-up question back into the chat without the user typing it.
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      if (typeof detail === "string" && detail.trim()) void send(detail);
+    };
+    window.addEventListener("finos:chat:ask", handler);
+    return () => window.removeEventListener("finos:chat:ask", handler);
+    // send is defined below; captured lazily via ref-free closure — safe because
+    // the listener re-registers on rerender.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  });
+
   const updateThread = useCallback((threadId: string, updater: (t: ChatThread) => ChatThread) => {
     setThreads(prev => {
       const next = prev.map(t => t.id === threadId ? updater(t) : t);
