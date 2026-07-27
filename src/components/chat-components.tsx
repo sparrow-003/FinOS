@@ -814,11 +814,134 @@ export function AIResponseRenderer({ response }: { response: AIResponse }) {
       {/* Transactions table */}
       {response.transactions && <TransactionList transactions={response.transactions} />}
 
+      {/* Rich tables */}
+      {response.tables && response.tables.length > 0 && (
+        <div className="space-y-3 mt-2">
+          {response.tables.map((t, i) => <TableCard key={i} spec={t} />)}
+        </div>
+      )}
+
       {/* Diagram */}
       {response.diagram && <DiagramView diagram={response.diagram} />}
 
       {/* Insight card */}
       {response.insight && <FinancialInsight insight={response.insight} />}
+
+      {/* Action buttons */}
+      {response.actions && response.actions.length > 0 && (
+        <ActionRow actions={response.actions} />
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Table + Action renderers
+// ---------------------------------------------------------------------------
+
+function formatCell(value: unknown, format?: string): string {
+  if (value == null || value === "") return "—";
+  if (format === "currency" && typeof value === "number") return currency(value);
+  if (format === "percent" && typeof value === "number") return `${(value * (Math.abs(value) <= 1 ? 100 : 1)).toFixed(1)}%`;
+  if (format === "number" && typeof value === "number") return value.toLocaleString();
+  if (format === "date") {
+    const d = new Date(String(value));
+    return isNaN(d.getTime()) ? String(value) : d.toLocaleDateString();
+  }
+  return String(value);
+}
+
+export function TableCard({ spec }: { spec: TableSpec }) {
+  return (
+    <div className="rounded-xl border border-border bg-card overflow-hidden shadow-card">
+      {spec.title && (
+        <div className="px-3 py-2 border-b border-border text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">
+          {spec.title}
+        </div>
+      )}
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="bg-muted/40">
+              {spec.columns.map((c) => (
+                <th
+                  key={c.key}
+                  className={cn(
+                    "px-3 py-2 font-semibold text-muted-foreground whitespace-nowrap",
+                    c.align === "right" ? "text-right" : c.align === "center" ? "text-center" : "text-left",
+                  )}
+                >
+                  {c.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {spec.rows.map((row, ri) => (
+              <tr key={ri} className="border-t border-border/60 hover:bg-muted/20 transition-colors">
+                {spec.columns.map((c) => (
+                  <td
+                    key={c.key}
+                    className={cn(
+                      "px-3 py-2 whitespace-nowrap",
+                      c.align === "right" ? "text-right tabular-nums" : c.align === "center" ? "text-center" : "text-left",
+                    )}
+                  >
+                    {formatCell(row[c.key], c.format)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+          {spec.footer && (
+            <tfoot>
+              <tr className="border-t-2 border-border bg-muted/30 font-semibold">
+                {spec.columns.map((c) => (
+                  <td
+                    key={c.key}
+                    className={cn(
+                      "px-3 py-2 whitespace-nowrap",
+                      c.align === "right" ? "text-right tabular-nums" : c.align === "center" ? "text-center" : "text-left",
+                    )}
+                  >
+                    {formatCell(spec.footer?.[c.key], c.format)}
+                  </td>
+                ))}
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+    </div>
+  );
+}
+
+export function ActionRow({ actions }: { actions: ActionSpec[] }) {
+  return (
+    <div className="flex flex-wrap gap-2 mt-3">
+      {actions.map((a, i) => {
+        const cls = a.variant === "danger"
+          ? "bg-destructive/10 text-destructive border-destructive/30 hover:bg-destructive hover:text-destructive-foreground"
+          : a.variant === "secondary"
+          ? "bg-muted text-foreground border-border hover:bg-muted/70"
+          : "bg-primary text-primary-foreground border-primary hover:opacity-90";
+        const base = "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-all";
+        if (a.href) {
+          return <a key={i} href={a.href} className={cn(base, cls)}>{a.label}</a>;
+        }
+        return (
+          <button
+            key={i}
+            className={cn(base, cls)}
+            onClick={() => {
+              const evt = new CustomEvent("finos:chat:ask", { detail: a.ask ?? a.label });
+              window.dispatchEvent(evt);
+            }}
+          >
+            {a.label}
+          </button>
+        );
+      })}
     </div>
   );
 }
